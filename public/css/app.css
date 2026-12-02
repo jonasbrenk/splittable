@@ -18,11 +18,7 @@
   --neg: #d64f2e;
   --neg-soft: rgba(214, 79, 46, 0.1);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
-  /* iOS blurs the page under the status bar a bit beyond the safe area; on Dynamic Island iPhones (inset 59 or
-     62 pt; notch 44–50, older 20) that reaches the bar buttons. There the top safe area gets --island-gap more, so
-     every bar, header and button moves below it; the clamp switches it on above 52 pt, never in between. */
-  --island-gap: 10px;
-  --safe-t: calc(env(safe-area-inset-top, 0px) + clamp(0px, (env(safe-area-inset-top, 0px) - 52px) * 100, var(--island-gap)));
+  --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --bar-h: calc(var(--safe-t) + 56px);
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
