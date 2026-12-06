@@ -54,16 +54,22 @@ export default {
       rate: 1,
       rateTouched: false,
     };
-    // Default currency without a known rate (first time offline): the group currency, so the amount is right.
-    if (d.currency !== g.currency && !latestRate(d.currency, g.currency)) d.currency = g.currency;
+    // Another default currency: the rate may still be loading (then the amount follows once it is there). With no rate
+    // at all (first time offline), the group currency, so the amount is right.
     if (d.currency !== g.currency) {
       d.rate = latestRate(d.currency, g.currency);
-      getRate(d.currency, g.currency, d.date).then((r) => {
-        if (r && !d.rateTouched) {
-          d.rate = r;
+      getRate(d.currency, g.currency, d.date)
+        .catch(() => null)
+        .then((r) => {
+          if (d.currency === g.currency) return;
+          if (r && !d.rateTouched) d.rate = r;
+          if (!d.rate) {
+            d.currency = g.currency;
+            d.rate = 1;
+          }
+          suggest();
           render();
-        }
-      }, () => {});
+        });
     }
     const suggest = () => {
       if (!d.auto) return;
