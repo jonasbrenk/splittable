@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, applyAll, newGroup, OpError } from '../public/js/core/ops.js';
-import { balances } from '../public/js/core/balances.js';
+import { balances, transfers } from '../public/js/core/balances.js';
+import { convertShown } from '../public/js/core/money.js';
 
 const at = '2026-11-29T10:00:00.000Z';
 const base = () =>
@@ -43,25 +44,55 @@ test('currency is locked once there are expenses', () => {
   assert.throws(() => apply(g, { id: 'op11xxxx', at, type: 'group.update', patch: { currency: 'USD' } }, 'aaaaaa'), OpError);
 });
 
-test('group currency change converts every entry at its own rate, originals kept', async () => {
-  const { newGroup, apply } = await import('../public/js/core/ops.js');
-  const { balances } = await import('../public/js/core/balances.js');
-  const g = newGroup({ id: 'grp001', name: 'T', emoji: '🙂', color: 'ocean', currency: 'PEN', members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }], at: 'x' });
-  const eq = { mode: 'equal', values: { aaaaaa: 1, bbbbbb: 1 } };
-  apply(g, { id: 'op0001', at: 'x', type: 'expense.save', input: { id: 'exp001', title: 'Taxi', category: 'transport', amount: 10000, currency: 'PEN', rate: 1, date: '2026-11-20', paidBy: 'aaaaaa', split: eq } }, 'aaaaaa');
-  apply(g, { id: 'op0002', at: 'x', type: 'expense.save', input: { id: 'exp002', title: 'Board', category: 'fun', amount: 4000, currency: 'EUR', rate: 4, date: '2026-11-21', paidBy: 'bbbbbb', split: eq } }, 'aaaaaa');
-  apply(g, { id: 'op0003', at: 'x', type: 'payment.add', input: { id: 'pay001', from: 'bbbbbb', to: 'aaaaaa', amount: 2000, date: '2026-11-22' } }, 'aaaaaa');
-  assert.throws(() => apply(g, { id: 'op0004', at: 'x', type: 'group.update', patch: { currency: 'EUR', rates: { exp001: 0.25 } } }, 'aaaaaa'));
+test('group currency is fixed once there are entries: nothing is ever converted', () => {
+  const g = base();
+  apply(g, exp(20), 'aaaaaa');
+  const before = structuredClone(g.expenses);
+  // Also the old conversion op (currency plus a rate per entry) is refused.
+  assert.throws(() => apply(g, { id: 'op21xxxx', at, type: 'group.update', patch: { currency: 'EUR', rates: { ex20xxxx: 0.25 } } }, 'aaaaaa'), OpError);
   assert.equal(g.currency, 'PEN');
-  apply(g, { id: 'op0005', at: 'x', type: 'group.update', patch: { currency: 'EUR', rates: { exp001: 0.25, pay001: 0.25 } } }, 'aaaaaa');
-  assert.equal(g.currency, 'EUR');
-  const [taxi, board, pay] = g.expenses;
-  assert.deepEqual([taxi.amount, taxi.currency, taxi.base], [10000, 'PEN', 2500]);
-  assert.deepEqual([board.amount, board.currency, board.rate, board.base], [4000, 'EUR', 1, 4000]);
-  assert.deepEqual([pay.amount, pay.currency, pay.base, pay.shares.aaaaaa], [2000, 'PEN', 500, 500]);
-  const b = balances(g);
-  assert.equal(b.aaaaaa + b.bbbbbb, 0);
-  assert.equal(b.aaaaaa, 2500 - 1250 - 2000 - 500); // paid taxi, own share, own board share, received payment
+  assert.deepEqual(g.expenses, before);
+});
+
+test('balances can be shown and payments made in another currency; the group currency is the default', () => {
+  const g = base();
+  apply(g, { id: 'op22xxxx', at, type: 'group.update', patch: { displayCurrency: 'EUR', payCurrency: 'USD' } }, 'aaaaaa');
+  assert.deepEqual([g.displayCurrency, g.payCurrency], ['EUR', 'USD']);
+  apply(g, { id: 'op23xxxx', at, type: 'group.update', patch: { displayCurrency: 'PEN', payCurrency: null } }, 'aaaaaa');
+  assert.deepEqual([g.displayCurrency, g.payCurrency], [null, null]); // the group currency is stored as the default
+  assert.throws(() => apply(g, { id: 'op24xxxx', at, type: 'group.update', patch: { displayCurrency: 'XYZ1' } }, 'aaaaaa'), OpError);
+});
+
+test('settled in EUR stays settled when shown in PEN (the bug this model fixes)', () => {
+  const g = newGroup({ id: 'grpeur001', name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', at, members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }, { id: 'cccccc', name: 'C' }] });
+  const eq = { mode: 'equal', values: { aaaaaa: 1, bbbbbb: 1, cccccc: 1 } };
+  apply(g, { id: 'op30xxxx', at, type: 'expense.save', input: { id: 'ex30xxxx', title: 'Essen', category: 'food', amount: 2500, currency: 'EUR', rate: 1, date: '2026-11-01', paidBy: 'aaaaaa', split: eq } }, 'aaaaaa');
+  apply(g, { id: 'op31xxxx', at, type: 'expense.save', input: { id: 'ex31xxxx', title: 'Bus', category: 'transport', amount: 18000, currency: 'PEN', rate: 0.2556, date: '2026-11-03', paidBy: 'bbbbbb', split: eq } }, 'aaaaaa');
+  for (const t of transfers(g)) apply(g, { id: `op${t.from}${t.to}`.slice(0, 32), at, type: 'payment.add', input: { id: `pa${t.from}${t.to}`.slice(0, 32), ...t, date: '2026-11-09' } }, 'aaaaaa');
+  apply(g, { id: 'op32xxxx', at, type: 'group.update', patch: { displayCurrency: 'PEN' } }, 'aaaaaa');
+  const shownPen = Object.values(balances(g)).map((c) => convertShown(c, 3.9123));
+  assert.deepEqual(shownPen, [0, 0, 0]);
+});
+
+test('paying the open amount in another currency settles it to the cent', () => {
+  const g = newGroup({ id: 'grpeur002', name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', at, members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }] });
+  apply(g, { id: 'op40xxxx', at, type: 'expense.save', input: { id: 'ex40xxxx', title: 'Hostel', category: 'stay', amount: 2501, currency: 'EUR', rate: 1, date: '2026-11-01', paidBy: 'aaaaaa', split: { mode: 'equal', values: { aaaaaa: 1, bbbbbb: 1 } } } }, 'aaaaaa');
+  const [t] = transfers(g);
+  const pen = convertShown(t.amount, 3.9123); // what the app shows and suggests
+  // Booked with the exact open amount, although pen × rate is a little off.
+  apply(g, { id: 'op41xxxx', at, type: 'payment.add', input: { id: 'pa41xxxx', from: t.from, to: t.to, amount: pen, currency: 'PEN', rate: 0.25561, base: t.amount, date: '2026-11-10' } }, 'aaaaaa');
+  assert.deepEqual(Object.values(balances(g)), [0, 0]);
+  const p = g.expenses.at(-1);
+  assert.deepEqual([p.amount, p.currency, p.base], [pen, 'PEN', t.amount]);
+  // A base that does not fit the amount at all is refused.
+  assert.throws(() => apply(g, { id: 'op42xxxx', at, type: 'payment.add', input: { id: 'pa42xxxx', from: 'bbbbbb', to: 'aaaaaa', amount: 100, currency: 'PEN', rate: 0.25, base: 5000, date: '2026-11-10' } }, 'aaaaaa'), OpError);
+});
+
+test('shown amounts: 0 stays 0, anything else never becomes 0', () => {
+  assert.equal(convertShown(0, 3.9), 0);
+  assert.equal(convertShown(1, 0.2), 1);
+  assert.equal(convertShown(-1, 0.2), -1);
+  assert.equal(convertShown(-1250, 3.9123), -4890);
 });
 
 test('payment in another currency counts at its rate', () => {

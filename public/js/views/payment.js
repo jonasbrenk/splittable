@@ -2,12 +2,13 @@
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, dayLabel, shortDate, shortName } from '../ui/bits.js';
-import { formatAmount, formatMoney, parseAmount } from '../core/money.js';
+import { formatAmount, formatMoney, parseAmount, convertShown } from '../core/money.js';
 import { today } from '../core/expense.js';
 import { store } from '../store.js';
 import { back } from '../router.js';
 import { pickMember, pickCurrency, promptText } from '../ui/pickers.js';
-import { getRate } from '../core/rates.js';
+import { getRate, latestRate } from '../core/rates.js';
+import { transfers } from '../core/balances.js';
 import { toast } from '../ui/toast.js';
 import { notFound } from './group.js';
 import { autosize } from '../ui/motion.js';
@@ -33,23 +34,60 @@ export default {
     if (!g) return;
     const me = store.me(g.id);
     const active = g.members.filter((m) => !m.archived);
+    // What `from` owes `to` right now, exactly, in the group currency (as on the Salden page), or null.
+    const open = (from, to) => transfers(g).find((t) => t.from === from && t.to === to)?.amount ?? null;
+    // That amount in currency `c`, at today's rate, rounded as the Salden page shows it; null without a rate.
+    const openIn = (c, cents) => {
+      if (cents === null) return null;
+      if (c === g.currency) return cents;
+      const r = latestRate(g.currency, c);
+      return r ? convertShown(cents, r) : null;
+    };
+    const from = query.get('von') ?? me ?? active[0].id;
     const d = {
-      from: query.get('von') ?? me ?? active[0].id,
-      to: query.get('an') ?? active.find((m) => m.id !== (query.get('von') ?? me))?.id,
-      text: query.get('betrag') ? formatAmount(Number(query.get('betrag'))) : '',
+      from,
+      to: query.get('an') ?? active.find((m) => m.id !== from)?.id,
+      text: '',
+      auto: !!query.get('betrag'), // the amount is our suggestion (the open amount) until edited
       date: today(),
-      currency: g.currency,
+      currency: g.payCurrency || g.currency,
       rate: 1,
       rateTouched: false,
+    };
+    // Default currency without a known rate (first time offline): the group currency, so the amount is right.
+    if (d.currency !== g.currency && !latestRate(d.currency, g.currency)) d.currency = g.currency;
+    if (d.currency !== g.currency) {
+      d.rate = latestRate(d.currency, g.currency);
+      getRate(d.currency, g.currency, d.date).then((r) => {
+        if (r && !d.rateTouched) {
+          d.rate = r;
+          render();
+        }
+      }, () => {});
+    }
+    const suggest = () => {
+      if (!d.auto) return;
+      const c = openIn(d.currency, open(d.from, d.to));
+      d.text = c ? formatAmount(c) : '';
+    };
+    suggest();
+    // Paying exactly what is open settles it exactly: booked as the open amount in the group currency, whatever the
+    // rate and rounding (also when typed in by hand).
+    const settles = () => {
+      const a = parseAmount(d.text);
+      const o = open(d.from, d.to);
+      return a !== null && o !== null && a === openIn(d.currency, o) ? o : null;
     };
     const pay = root.querySelector('.pay');
     const save = root.querySelector('[data-save]');
     const nm = (id) => (id === me ? 'Du' : shortName(g, id));
 
-    const valid = () => !!parseAmount(d.text) && d.from !== d.to && d.rate > 0;
+    const valid = () => !!parseAmount(d.text) && d.from !== d.to && (d.rate > 0 || (foreign() && !!settles()));
     const foreign = () => d.currency !== g.currency;
     // In another currency: "≈ amount in group currency", tap to type the rate.
     const fxText = () => {
+      const exact = settles();
+      if (exact) return `= ${formatMoney(exact, g.currency)} · alles ausgeglichen`;
       if (!d.rate) return 'Kurs eingeben';
       const a = parseAmount(d.text);
       return `≈ ${a ? formatMoney(Math.round(a * d.rate), g.currency) : `– ${g.currency}`}`;
@@ -78,6 +116,7 @@ export default {
       autosize(pay.querySelector('.amount-input'));
       pay.querySelector('.amount-input').addEventListener('input', (e) => {
         d.text = e.target.value;
+        d.auto = false;
         save.disabled = !valid();
         pay.querySelector('.fx-line span').textContent = fxText();
       });
@@ -87,6 +126,7 @@ export default {
           d.currency = c;
           d.rateTouched = false;
           d.rate = c === g.currency ? 1 : await getRate(c, g.currency, d.date).catch(() => null);
+          suggest();
           render();
         }
       });
@@ -105,6 +145,7 @@ export default {
           const id = await pickMember(active, d[who], who === 'from' ? 'Wer hat bezahlt?' : 'An wen?', (m) => nm(m.id));
           if (id) {
             d[who] = id;
+            suggest();
             render();
           }
         }),
@@ -129,7 +170,10 @@ export default {
     save.addEventListener('click', () => {
       if (!valid()) return;
       const amount = parseAmount(d.text);
-      const e = store.addPayment(g.id, { from: d.from, to: d.to, amount, date: d.date, ...(foreign() ? { currency: d.currency, rate: d.rate } : {}) });
+      const exact = foreign() ? settles() : null;
+      // Settling in another currency without a rate: the rate follows from the exact amount.
+      const rate = d.rate || (exact ? exact / amount : 0);
+      const e = store.addPayment(g.id, { from: d.from, to: d.to, amount, date: d.date, ...(foreign() ? { currency: d.currency, rate, ...(exact ? { base: exact } : {}) } : {}) });
       sessionStorage.setItem('sf-flash', e.id);
       back(`/g/${g.id}/salden`);
       toast(`${formatMoney(amount, d.currency)} erfasst`);

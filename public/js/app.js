@@ -76,6 +76,8 @@ installBanner();
 
 registerUpdates();
 await store.init();
+// Today's exchange rates arrived: balances shown in another currency than the group's are redrawn with them.
+addEventListener('sf-rates', () => refresh());
 store.subscribe(() => {
   if (!store.user() && !location.pathname.startsWith('/willkommen')) navigate('/willkommen', { replace: true, dir: 'down' });
   else refresh();

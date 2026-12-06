@@ -34,10 +34,13 @@ export function buildExpense(input, baseCurrency) {
   };
 }
 
-/** rate: units of the group currency per unit of `currency` (only when they differ). */
-export function buildPayment({ id, from, to, amount, currency, date, rate = 1 }, baseCurrency = currency) {
+/**
+ * rate: units of the group currency per unit of `currency` (only when they differ).
+ * exact: the amount in the group currency, when known exactly (a full settlement); otherwise amount × rate.
+ */
+export function buildPayment({ id, from, to, amount, currency, date, rate = 1, base: exact }, baseCurrency = currency) {
   const foreign = currency !== baseCurrency;
-  const base = foreign ? Math.round(amount * rate) : amount;
+  const base = !foreign ? amount : (exact ?? Math.round(amount * rate));
   return {
     id: id ?? uid(),
     type: 'payment',

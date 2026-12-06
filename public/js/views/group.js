@@ -11,6 +11,7 @@ import { confirmDanger } from '../ui/confirm.js';
 import { swipeRows } from '../ui/swipe.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
+import { shown, shownNote } from '../ui/shown.js';
 
 
 let statsMine = false;
@@ -73,7 +74,8 @@ function header(g, me) {
 
 /** My balance and, below, whom I owe or who owes me (as in Salden: simplified or direct, per group setting). */
 function summary(g, me) {
-  const b = balances(g)[me] ?? 0;
+  const s = shown(g);
+  const b = s.of(balances(g)[me] ?? 0);
   const name = (id) => memberName(g, id, me);
   const mine = groupTransfers(g).filter((t) => t.from === me || t.to === me);
   const label = b > 0 ? 'Du bekommst' : b < 0 ? 'Du schuldest' : 'Du bist ausgeglichen';
@@ -82,7 +84,7 @@ function summary(g, me) {
       <div>
         <div class="sub">${label}</div>
         ${b !== 0
-          ? html`<div class="g-summary-amt ${b > 0 ? 'pos' : 'neg'}" data-count="${Math.abs(b)}" data-cur="${g.currency}" data-key="g-${g.id}">${formatMoney(Math.abs(b), g.currency)}</div>`
+          ? html`<div class="g-summary-amt ${b > 0 ? 'pos' : 'neg'}" data-count="${Math.abs(b)}" data-cur="${s.currency}" data-key="g-${g.id}-${s.currency}">${formatMoney(Math.abs(b), s.currency)}</div>`
           : ''}
       </div>
       <a class="g-summary-more" href="/g/${g.id}/salden">${b !== 0 ? 'Ausgleichen' : 'Salden'} ${icon('chevron', 'inline')}</a>
@@ -90,11 +92,12 @@ function summary(g, me) {
         ? html`<ul class="g-summary-list">
             ${mine.map((t) =>
               t.from === me
-                ? html`<li>Du schuldest ${name(t.to)} <b class="neg">${formatMoney(t.amount, g.currency)}</b></li>`
-                : html`<li>${name(t.from)} schuldet dir <b class="pos">${formatMoney(t.amount, g.currency)}</b></li>`,
+                ? html`<li>Du schuldest ${name(t.to)} <b class="neg">${formatMoney(s.of(t.amount), s.currency)}</b></li>`
+                : html`<li>${name(t.from)} schuldet dir <b class="pos">${formatMoney(s.of(t.amount), s.currency)}</b></li>`,
             )}
           </ul>`
         : ''}
+      ${b !== 0 ? shownNote(g, s) : ''}
     </div>`;
 }
 
@@ -158,6 +161,7 @@ function expensesList(g, me) {
 /* ---------- Salden ---------- */
 
 function balancesContent(g, me) {
+  const s = shown(g);
   const bal = balances(g);
   const transfers = groupTransfers(g).sort((a, b) => (b.from === me || b.to === me) - (a.from === me || a.to === me));
   const people = g.members.filter((m) => !m.archived || bal[m.id] !== 0);
@@ -177,7 +181,7 @@ function balancesContent(g, me) {
                   <span class="row-main">
                     <span class="row-title">${name(t.from)} ${icon('arrow', 'inline muted')} ${name(t.to)}</span>
                   </span>
-                  <span class="row-end strong">${formatMoney(t.amount, g.currency)}</span>
+                  <span class="row-end strong">${formatMoney(s.of(t.amount), s.currency)}</span>
                   ${icon('chevron', 'row-chevron')}
                 </a>
               </li>`,
@@ -196,11 +200,12 @@ function balancesContent(g, me) {
           <li class="bar-row t-${tone} ${m.id === me ? 'me' : ''}">
             ${avatar(m, 'sm')}
             <span class="bar-name">${memberName(g, m.id, me)}</span>
-            <span class="bar-amt">${v ? html`<span class="bar-label">${owedLabel(v, m.id === me)}</span> ${formatMoney(Math.abs(v), g.currency)}` : html`<span class="bar-label">ausgeglichen</span>`}</span>
+            <span class="bar-amt">${v ? html`<span class="bar-label">${owedLabel(v, m.id === me)}</span> ${formatMoney(Math.abs(s.of(v)), s.currency)}` : html`<span class="bar-label">ausgeglichen</span>`}</span>
             <span class="bar-track"><span class="bar-fill" style="--w:${w}%"></span></span>
           </li>`;
       })}
-    </ul>`;
+    </ul>
+    ${Object.values(bal).some((v) => v !== 0) ? shownNote(g, s) : ''}`;
 }
 
 /* ---------- Statistik ---------- */

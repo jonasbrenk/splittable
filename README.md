@@ -12,6 +12,8 @@ Ausgaben unter Freunden teilen. PWA (iOS-optimiert), Cloudflare Worker + Durable
     echo "EMAIL_KEY=$(openssl rand -base64 32)" > .dev.vars
     npm run dev:remote    # im Tailnet
     npm test
+    npm run demo          # Demo-Gruppe (EUR + PEN) im laufenden lokalen Server, Login demo@splittable.test / demo-passwort
+                          # eigenes Konto: npm run demo -- --email … --password …  (andere Adresse: --url http://…)
 
 ## Deploy (Workers Builds)
 

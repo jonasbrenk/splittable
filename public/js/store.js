@@ -295,9 +295,10 @@ export const store = {
     queue(gid, { id: uid(), type: 'expense.save', input: { ...input, id } });
     return { id };
   },
-  addPayment(gid, { from, to, amount, date, currency, rate }) {
+  /** `base`: the exact group-currency amount it settles (paying the open amount in another currency). */
+  addPayment(gid, { from, to, amount, date, currency, rate, base }) {
     const id = uid();
-    queue(gid, { id: uid(), type: 'payment.add', input: { id, from, to, amount, date, ...(currency ? { currency, rate } : {}) } });
+    queue(gid, { id: uid(), type: 'payment.add', input: { id, from, to, amount, date, ...(currency ? { currency, rate, ...(base ? { base } : {}) } : {}) } });
     return { id };
   },
   /** entries: [{ kind: 'expense', input } | { kind: 'payment', input: { from, to, amount, date } }] (group currency). */

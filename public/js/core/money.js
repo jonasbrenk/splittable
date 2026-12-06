@@ -68,3 +68,9 @@ export function parseAmount(input) {
   const cents = Math.round(parseFloat(s) * 100);
   return Number.isFinite(cents) ? cents : null;
 }
+
+/** Group-currency cents shown in another currency at `rate`: 0 stays 0, anything else never rounds to 0. */
+export function convertShown(cents, rate) {
+  if (cents === 0) return 0;
+  return Math.sign(cents) * Math.max(1, Math.round(Math.abs(cents) * rate));
+}

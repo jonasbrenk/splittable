@@ -78,29 +78,6 @@ function expenseInput(g, i) {
   };
 }
 
-/**
- * Re-bases every expense and payment on a new group currency. Original amounts stay; `rates[expenseId]`
- * (new group currency per unit of the entry's own currency) is required wherever the currencies differ.
- */
-function convert(g, currency, rates) {
-  need(rates && typeof rates === 'object', 'rates');
-  const rateFor = (e) => {
-    if (e.currency === currency) return 1;
-    const r = rates[e.id];
-    need(typeof r === 'number' && Number.isFinite(r) && r > 0 && r < 1e7, 'rate');
-    return r;
-  };
-  return g.expenses.map((e) => {
-    const keep = { deleted: e.deleted, createdAt: e.createdAt, createdBy: e.createdBy, ...(e.updatedAt ? { updatedAt: e.updatedAt } : {}) };
-    if (e.type === 'payment') {
-      const to = Object.keys(e.shares)[0];
-      return { ...buildPayment({ id: e.id, from: e.paidBy, to, amount: e.amount, currency: e.currency, date: e.date, rate: rateFor(e) }, currency), ...keep };
-    }
-    const { id, title, category, amount, currency: cur, date, paidBy, split, note, photo: ph } = e;
-    return { ...buildExpense({ id, title, category, amount, currency: cur, rate: rateFor(e), date, paidBy, split, note, photo: ph }, currency), ...keep };
-  });
-}
-
 function log(g, op, actor, action, expenseId, extra) {
   g.log.push({ id: op.id, at: op.at, by: actor, action, expenseId, ...extra });
 }
@@ -116,7 +93,15 @@ function paymentInput(g, i) {
   need(KNOWN_CURRENCIES.includes(currency), 'currency');
   const rate = currency === g.currency ? 1 : i.rate;
   need(typeof rate === 'number' && rate > 0 && rate < 1e7, 'rate');
-  return buildPayment({ id: i.id, from: i.from, to: i.to, amount: cents(i.amount), currency, rate, date: i.date }, g.currency);
+  const amount = cents(i.amount);
+  // `base`: the exact amount in the group currency it settles (a full settlement in another currency), so the debt
+  // closes to the cent whatever the rounding. Must agree with the rate within 25 % (rates may be a few days old).
+  let base;
+  if (currency !== g.currency && i.base !== undefined) {
+    base = cents(i.base);
+    need(Math.abs(base - amount * rate) <= amount * rate * 0.25, 'base');
+  }
+  return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date }, g.currency);
 }
 
 /**
@@ -134,14 +119,19 @@ export function apply(g, op, actor) {
       if ('color' in p) next.color = need(COLORS.includes(p.color), 'color') && p.color;
       if ('photo' in p) next.photo = photo(p.photo);
       if ('simplify' in p) next.simplify = !!p.simplify;
-      let converted = null;
+      // The group currency is what every entry is booked in, fixed once there are entries (nothing is ever
+      // converted afterwards). Balances can be shown in another currency, and payments default to one.
       if ('currency' in p && p.currency !== g.currency) {
         need(KNOWN_CURRENCIES.includes(p.currency), 'currency');
-        converted = convert(g, p.currency, p.rates ?? {});
+        need(g.expenses.length === 0, 'currency locked');
         next.currency = p.currency;
       }
+      const other = (v) => need(v === null || KNOWN_CURRENCIES.includes(v), 'currency') && v;
+      if ('displayCurrency' in p) next.displayCurrency = other(p.displayCurrency);
+      if ('payCurrency' in p) next.payCurrency = other(p.payCurrency);
       Object.assign(g, next);
-      if (converted) g.expenses = converted;
+      // The group currency itself is stored as "none": the default.
+      for (const k of ['displayCurrency', 'payCurrency']) if (g[k] === g.currency) g[k] = null;
       return;
     }
     case 'member.add': {

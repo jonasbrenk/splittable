@@ -8,6 +8,7 @@ import { balances, transfers } from '../core/balances.js';
 import { store } from '../store.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
+import { shown } from '../ui/shown.js';
 import { openSheet } from '../ui/sheet.js';
 import { navigate } from '../router.js';
 
@@ -43,7 +44,10 @@ function myBalance(g) {
 
 function totals(groups) {
   const t = {};
-  for (const g of groups) t[g.currency] = (t[g.currency] ?? 0) + myBalance(g);
+  for (const g of groups) {
+    const s = shown(g);
+    t[s.currency] = (t[s.currency] ?? 0) + s.of(myBalance(g));
+  }
   const pos = Object.entries(t).filter(([, v]) => v > 0);
   const neg = Object.entries(t).filter(([, v]) => v < 0);
   return { pos, neg };
@@ -107,15 +111,16 @@ function wireInvitations(root) {
 }
 
 function card(g) {
-  const b = myBalance(g);
+  const s = shown(g);
+  const b = s.of(myBalance(g));
   const active = g.members.filter((m) => !m.archived).length;
   // Whom I owe / who owes me, as on the group page (at most three lines).
   const me = store.me(g.id);
   const mine = me ? transfers(g).filter((t) => t.from === me || t.to === me) : [];
   const lines = mine.slice(0, 3).map((t) =>
     t.from === me
-      ? html`<li>Du schuldest ${shortName(g, t.to)} <b class="neg">${formatMoney(t.amount, g.currency)}</b></li>`
-      : html`<li>${shortName(g, t.from)} schuldet dir <b class="pos">${formatMoney(t.amount, g.currency)}</b></li>`,
+      ? html`<li>Du schuldest ${shortName(g, t.to)} <b class="neg">${formatMoney(s.of(t.amount), s.currency)}</b></li>`
+      : html`<li>${shortName(g, t.from)} schuldet dir <b class="pos">${formatMoney(s.of(t.amount), s.currency)}</b></li>`,
   );
   if (mine.length > 3) lines.push(html`<li>und ${mine.length - 3} weitere</li>`);
   return html`
@@ -125,7 +130,7 @@ function card(g) {
         <span class="group-card-name">${g.name}</span>
         <span class="sub">${active === 1 ? '1 Person' : `${active} Personen`}</span>
       </span>
-      <span class="group-card-bal row-end">${owed(b, g.currency)}</span>
+      <span class="group-card-bal row-end">${owed(b, s.currency)}</span>
       ${lines.length ? html`<ul class="group-card-debts">${lines}</ul>` : ''}
     </a>`;
 }
