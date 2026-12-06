@@ -104,3 +104,37 @@ test('payment in another currency counts at its rate', () => {
   assert.equal(balances(g).memberaaaaaa, 4000);
   assert.throws(() => apply(g, { id: 'oppayfx00002', at: 't', type: 'payment.add', input: { id: 'payfx0000002', from: 'memberaaaaaa', to: 'memberbbbbbb', amount: 1000, date: '2026-11-30', currency: 'EUR' } }, 'memberaaaaaa'));
 });
+
+test('existing groups keep working unchanged (stored before this model, incl. an old currency conversion)', () => {
+  // As the previous version stored it: switched from EUR to PEN, every entry re-based at its own day's rate, so a
+  // group that was settled in EUR owes a few céntimos now. No displayCurrency / payCurrency fields.
+  const legacy = {
+    ...newGroup({ id: 'grplegacy1', name: 'Alt', emoji: 'x', color: 'ocean', currency: 'PEN', at, members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }] }),
+    version: 7,
+    expenses: [
+      { id: 'exold001', type: 'expense', title: 'Essen', category: 'food', amount: 2000, currency: 'EUR', rate: 3.91, base: 7820, date: '2026-11-01', paidBy: 'aaaaaa', split: { mode: 'equal', values: { aaaaaa: 1, bbbbbb: 1 } }, shares: { aaaaaa: 3910, bbbbbb: 3910 }, note: '', photo: null, deleted: false },
+      { id: 'paold001', type: 'payment', title: '', category: null, amount: 1000, currency: 'EUR', rate: 3.88, base: 3880, date: '2026-11-09', paidBy: 'bbbbbb', split: null, shares: { aaaaaa: 3880 }, deleted: false },
+    ],
+  };
+  const g = structuredClone(legacy);
+  assert.deepEqual(balances(g), { aaaaaa: 30, bbbbbb: -30 }); // the old leftover, exactly as before
+  // Old app versions still send the old conversion: refused, nothing changes.
+  assert.throws(() => apply(g, { id: 'op50xxxx', at, type: 'group.update', patch: { currency: 'EUR', rates: { exold001: 0.2557, paold001: 0.2577 } } }, 'aaaaaa'), OpError);
+  assert.deepEqual(g, legacy);
+  // New settings work on it, and the leftover can be settled exactly, also in EUR.
+  apply(g, { id: 'op51xxxx', at, type: 'group.update', patch: { displayCurrency: 'EUR', payCurrency: 'EUR' } }, 'aaaaaa');
+  const [t] = transfers(g);
+  // rate: PEN per EUR (group currency per unit of the paid currency); shown amount: 30 céntimos → 0,08 €.
+  apply(g, { id: 'op52xxxx', at, type: 'payment.add', input: { id: 'pa52xxxx', from: t.from, to: t.to, amount: convertShown(t.amount, 0.2557), currency: 'EUR', rate: 3.911, base: t.amount, date: '2026-12-06' } }, 'aaaaaa');
+  assert.deepEqual(balances(g), { aaaaaa: 0, bbbbbb: 0 });
+});
+
+test('the smallest leftover (one cent) can be settled exactly in another currency', () => {
+  const g = newGroup({ id: 'grptiny01', name: 'T', emoji: 'x', color: 'ocean', currency: 'PEN', at, members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }] });
+  apply(g, { id: 'op60xxxx', at, type: 'expense.save', input: { id: 'ex60xxxx', title: 'Wasser', category: 'food', amount: 1, currency: 'PEN', rate: 1, date: '2026-11-01', paidBy: 'aaaaaa', split: { mode: 'exact', values: { bbbbbb: 1 } } } }, 'aaaaaa');
+  const [t] = transfers(g);
+  assert.equal(t.amount, 1);
+  const eur = convertShown(t.amount, 0.2557); // 0,01 €, never 0
+  apply(g, { id: 'op61xxxx', at, type: 'payment.add', input: { id: 'pa61xxxx', from: t.from, to: t.to, amount: eur, currency: 'EUR', rate: 3.911, base: 1, date: '2026-12-06' } }, 'aaaaaa');
+  assert.deepEqual(balances(g), { aaaaaa: 0, bbbbbb: 0 });
+});

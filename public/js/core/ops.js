@@ -95,11 +95,12 @@ function paymentInput(g, i) {
   need(typeof rate === 'number' && rate > 0 && rate < 1e7, 'rate');
   const amount = cents(i.amount);
   // `base`: the exact amount in the group currency it settles (a full settlement in another currency), so the debt
-  // closes to the cent whatever the rounding. Must agree with the rate within 25 % (rates may be a few days old).
+  // closes to the cent whatever the rounding. Must agree with the rate within 25 % (rates may be a few days old),
+  // plus the rounding of the paid amount to whole cents (decisive for tiny leftovers: 0.01 PEN paid as 0.01 €).
   let base;
   if (currency !== g.currency && i.base !== undefined) {
     base = cents(i.base);
-    need(Math.abs(base - amount * rate) <= amount * rate * 0.25, 'base');
+    need(Math.abs(base - amount * rate) <= amount * rate * 0.25 + rate + 1, 'base');
   }
   return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date }, g.currency);
 }
