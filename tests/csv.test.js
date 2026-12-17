@@ -74,8 +74,8 @@ test('a "Bezahlt von" column is not a person and names the payer', () => {
 test('export names the payer', () => {
   const { g } = importInto(SAMPLE);
   const csv = groupCsv(g);
-  assert.match(csv.split('\n')[0], /,Bezahlt von$/);
-  assert.match(csv, /Hotel,Unterkunft,90\.00,EUR,60\.00,-30\.00,-30\.00,Anna/);
+  assert.match(csv.split('\n')[0], /,Bezahlt von,Original,Kurs$/);
+  assert.match(csv, /Hotel,Unterkunft,90\.00,EUR,60\.00,-30\.00,-30\.00,Anna,,\n/);
 });
 
 test('readSplitwise rejects other files', () => {

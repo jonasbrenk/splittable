@@ -4,6 +4,7 @@ import { buildExpense, buildPayment } from './expense.js';
 import { checkSplit } from './split.js';
 import { KNOWN_CURRENCIES } from './money.js';
 import { CATEGORIES } from './categories.js';
+import { rebase } from './rebase.js';
 
 const ID = /^[a-z0-9]{6,32}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -111,6 +112,9 @@ function paymentInput(g, i) {
  */
 export function apply(g, op, actor) {
   need(op && ID.test(op.id) && typeof op.at === 'string', 'op');
+  // Amounts and rates in an op are meant for the group currency it was made in (`ccy`). Made before someone changed
+  // it (offline), they would be booked wrongly: refused.
+  if (op.ccy !== undefined) need(op.ccy === g.currency, 'currency changed');
   switch (op.type) {
     case 'group.update': {
       const p = op.patch ?? {};
@@ -120,8 +124,8 @@ export function apply(g, op, actor) {
       if ('color' in p) next.color = need(COLORS.includes(p.color), 'color') && p.color;
       if ('photo' in p) next.photo = photo(p.photo);
       if ('simplify' in p) next.simplify = !!p.simplify;
-      // The group currency is what every entry is booked in, fixed once there are entries (nothing is ever
-      // converted afterwards). Balances can be shown in another currency, and payments default to one.
+      // The group currency is what every entry is booked in. With entries it changes only by 'group.currency'.
+      // Balances can be shown in another currency, and payments default to one.
       if ('currency' in p && p.currency !== g.currency) {
         need(KNOWN_CURRENCIES.includes(p.currency), 'currency');
         need(g.expenses.length === 0, 'currency locked');
@@ -133,6 +137,24 @@ export function apply(g, op, actor) {
       Object.assign(g, next);
       // The group currency itself is stored as "none": the default.
       for (const k of ['displayCurrency', 'payCurrency']) if (g[k] === g.currency) g[k] = null;
+      return;
+    }
+    case 'group.currency': {
+      // Every entry booked again in `to` from its own amount at the rate of its own date (see rebase.js). The server
+      // puts in the rates itself (index.js); `from` makes sure nobody changed the currency in the meantime.
+      need(op.from === g.currency, 'currency changed');
+      need(KNOWN_CURRENCIES.includes(op.to) && op.to !== g.currency, 'currency');
+      need(op.rates && typeof op.rates === 'object', 'rates');
+      let expenses;
+      try {
+        expenses = rebase(g, op.to, op.rates);
+      } catch {
+        fail('rates');
+      }
+      g.expenses = expenses;
+      g.currency = op.to;
+      for (const k of ['displayCurrency', 'payCurrency']) if (g[k] === g.currency) g[k] = null;
+      log(g, op, actor, 'currency', null, { from: op.from, to: op.to });
       return;
     }
     case 'member.add': {

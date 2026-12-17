@@ -12,7 +12,7 @@ function saved() {
   }
 }
 
-async function table(date) {
+async function table(date, strict = false) {
   if (memory.has(date)) return memory.get(date);
   const all = saved();
   try {
@@ -25,8 +25,8 @@ async function table(date) {
     localStorage.setItem(KEY, JSON.stringify(keep));
     return eur;
   } catch {
-    // Offline: same date if known, else the most recent table we have.
-    return all[date] ?? Object.values(all).at(-1) ?? null;
+    // Offline: same date if known, else (unless `strict`) the most recent table we have.
+    return all[date] ?? (strict ? null : Object.values(all).at(-1) ?? null);
   }
 }
 
@@ -62,4 +62,23 @@ export function latestRate(from, to) {
   const eur = memory.get(date) ?? Object.entries(saved()).sort(([a], [b]) => a.localeCompare(b)).at(-1)?.[1];
   if (!eur?.[from] || !eur?.[to]) return null;
   return Number((eur[to] / eur[from]).toPrecision(6));
+}
+
+/**
+ * The rates for a change of group currency (see rebase.js): { date: { CUR: units of `to` per 1 CUR } }, or null when
+ * one is not available (offline). The server puts in the same rates itself.
+ */
+export async function ratesFor(needed, to) {
+  const out = {};
+  const dates = Object.entries(needed);
+  const tables = await Promise.all(dates.map(([date]) => table(date, true)));
+  for (const [i, [date, list]] of dates.entries()) {
+    const eur = tables[i];
+    out[date] = {};
+    for (const cur of list) {
+      if (!eur?.[cur] || !eur?.[to]) return null;
+      out[date][cur] = Number((eur[to] / eur[cur]).toPrecision(6));
+    }
+  }
+  return out;
 }

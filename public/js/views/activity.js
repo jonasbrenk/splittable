@@ -53,6 +53,19 @@ function days(entries, withGroup) {
           </a>
         </li>`;
     }
+    if (l.action === 'currency') {
+      const me = store.me(g.id);
+      return html`
+        <li>
+          <a class="row log-row" href="/g/${g.id}">
+            ${avatar(store.member(g, l.by), 'sm')}
+            <span class="row-main">
+              <span class="log-text"><b>${memberName(g, l.by, me)}</b> ${l.by === me ? 'hast' : 'hat'} die Gruppenwährung von ${l.from} auf ${l.to} umgestellt</span>
+              <span class="sub">${withGroup ? html`${g.name} · ` : ''}${new Date(l.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · jede Ausgabe zum Kurs ihres Tages</span>
+            </span>
+          </a>
+        </li>`;
+    }
     const e = store.expense(g, l.expenseId);
     if (!e) return '';
     const me = store.me(g.id);

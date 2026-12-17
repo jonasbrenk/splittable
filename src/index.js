@@ -1,7 +1,7 @@
 // Worker entry: JSON API under /api/*. Everything else is served from static assets.
 import { Accounts } from './accounts.js';
 import { Group } from './group.js';
-import { rates } from './rates.js';
+import { rates, ratesInto } from './rates.js';
 import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
 
@@ -188,6 +188,13 @@ async function api(request, env, ctx, path) {
     if (rest === '/ops' && method === 'POST') {
       const b = await body(request);
       if (!Array.isArray(b.ops)) throw new HttpError(400, 'Ungültig');
+      // A change of group currency gets its rates from here, not from the app (the same tables, see rates.js).
+      for (const op of b.ops) {
+        if (op?.type !== 'group.currency' || typeof op.to !== 'string') continue;
+        const r = await ratesInto(new URL(request.url).origin, ctx, op.to, op.rates);
+        if (!r) throw new HttpError(503, 'Kurse gerade nicht verfügbar');
+        op.rates = r;
+      }
       const r = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');
       return json(r, { headers });

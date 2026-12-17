@@ -1,7 +1,6 @@
 // Splitwise-style CSV: import (Splitwise export → our entries) and export (our group → the same format).
 // Each row has the total and, per person, the net effect on their balance (paid minus share). Pure, no DOM.
 import { CATEGORIES, category as categoryOf, suggestCategory } from './categories.js';
-import { splitShares } from './split.js';
 
 /** RFC 4180-ish: commas, quotes ("" inside quotes), CRLF/LF. */
 export function parseCsv(text) {
@@ -41,6 +40,8 @@ const toCents = (v) => Math.round(parseFloat(String(v).replace(',', '.')) * 100)
 const PAYMENT = /^(zahlung|payment)$/i;
 // Optional extra column (not in Splitwise's own export): who paid. Anywhere after the first five columns.
 const PAID_BY = /^(bezahlt von|gezahlt von|paid by)$/i;
+// Extra columns of our own export (original amount and its rate): not people.
+const EXTRA = /^(original|kurs|rate)$/i;
 // Splitwise's own categories (German and English) → ours; our own names map back too (re-import of an export).
 const CATEGORY_MAP = [
   ['stay', /hotel|unterkunft|miete|rent|hostel/i],
@@ -67,7 +68,7 @@ export function readSplitwise(text) {
   if (!head || head.length < 6) throw new Error('Keine Splitwise-CSV');
   const cols = head.map((n) => n.trim());
   const paidCol = cols.findIndex((n, i) => i >= 5 && PAID_BY.test(n));
-  const memberCols = cols.map((n, i) => [n, i]).filter(([n, i]) => i >= 5 && i !== paidCol && n);
+  const memberCols = cols.map((n, i) => [n, i]).filter(([n, i]) => i >= 5 && i !== paidCol && n && !EXTRA.test(n));
   const members = memberCols.map(([n]) => n);
   if (!members.length) throw new Error('Keine Personen in der Datei');
   const rows = [];
@@ -178,36 +179,32 @@ const cell = (v) => {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** The group as a Splitwise-style CSV (re-importable here and readable in any spreadsheet). */
+/**
+ * The group as a Splitwise-style CSV (re-importable here and readable in any spreadsheet). Every amount in the group
+ * currency, exactly as the balances count it, so the "Gesamtbilanz" line is the balances in the app. An entry in
+ * another currency keeps its own amount and rate in the last two columns.
+ */
 export function groupCsv(g) {
   const members = g.members;
   const name = (id) => members.find((m) => m.id === id)?.name ?? '?';
-  const lines = [['Datum', 'Beschreibung', 'Kategorie', 'Kosten', 'Währung', ...members.map((m) => m.name), 'Bezahlt von']];
-  const totals = {};
+  const lines = [['Datum', 'Beschreibung', 'Kategorie', 'Kosten', 'Währung', ...members.map((m) => m.name), 'Bezahlt von', 'Original', 'Kurs']];
+  const total = Object.fromEntries(members.map((m) => [m.id, 0]));
   const live = g.expenses.filter((e) => !e.deleted).sort((a, b) => a.date.localeCompare(b.date));
   for (const e of live) {
     const net = Object.fromEntries(members.map((m) => [m.id, 0]));
-    let title;
-    let cat;
-    if (e.type === 'payment') {
-      const to = Object.keys(e.shares)[0];
-      net[e.paidBy] += e.amount;
-      net[to] -= e.amount;
-      title = `${name(e.paidBy)} zahlte ${name(to)}`;
-      cat = 'Zahlung';
-    } else {
-      const shares = splitShares(e.amount, e.split, e.id); // in the entry's own currency
-      net[e.paidBy] += e.amount;
-      for (const [id, v] of Object.entries(shares)) net[id] -= v;
-      title = e.title;
-      cat = categoryOf(e.category).name;
-    }
-    const t = (totals[e.currency] ??= Object.fromEntries(members.map((m) => [m.id, 0])));
-    for (const m of members) t[m.id] += net[m.id];
-    lines.push([e.date, title, cat, fmt(e.amount), e.currency, ...members.map((m) => fmt(net[m.id])), name(e.paidBy)]);
+    net[e.paidBy] += e.base;
+    for (const [id, c] of Object.entries(e.shares)) net[id] -= c;
+    for (const m of members) total[m.id] += net[m.id];
+    const title = e.type === 'payment' ? `${name(e.paidBy)} zahlte ${name(Object.keys(e.shares)[0])}` : e.title;
+    const cat = e.type === 'payment' ? 'Zahlung' : categoryOf(e.category).name;
+    const foreign = e.currency !== g.currency || e.base !== e.amount;
+    lines.push([
+      e.date, title, cat, fmt(e.base), g.currency, ...members.map((m) => fmt(net[m.id])), name(e.paidBy),
+      foreign ? `${fmt(e.amount)} ${e.currency}` : '', foreign && e.currency !== g.currency ? e.rate : '',
+    ]);
   }
   lines.push([]);
   const today = new Date().toLocaleDateString('sv-SE');
-  for (const [cur, t] of Object.entries(totals)) lines.push([today, 'Gesamtbilanz', ' ', ' ', cur, ...members.map((m) => fmt(t[m.id]))]);
+  lines.push([today, 'Gesamtbilanz', ' ', ' ', g.currency, ...members.map((m) => fmt(total[m.id]))]);
   return `${lines.map((l) => l.map(cell).join(',')).join('\n')}\n`;
 }

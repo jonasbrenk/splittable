@@ -290,21 +290,24 @@ export const store = {
   addMember: (gid, name) => queue(gid, { id: uid(), type: 'member.add', member: { id: uid(), name } }),
   updateMember: (gid, memberId, patch) => queue(gid, { id: uid(), type: 'member.update', memberId, patch }),
 
+  /** New group currency for a group with entries; `rates` from ratesFor() in core/rates.js (the server puts in its own). */
+  changeCurrency: (gid, to, rates) => queue(gid, { id: uid(), type: 'group.currency', from: view(gid).currency, to, rates }),
+
   saveExpense(gid, input) {
     const id = input.id ?? uid();
-    queue(gid, { id: uid(), type: 'expense.save', input: { ...input, id } });
+    queue(gid, { id: uid(), type: 'expense.save', ccy: view(gid)?.currency, input: { ...input, id } });
     return { id };
   },
   /** `base`: the exact group-currency amount it settles (paying the open amount in another currency). */
   addPayment(gid, { from, to, amount, date, currency, rate, base }) {
     const id = uid();
-    queue(gid, { id: uid(), type: 'payment.add', input: { id, from, to, amount, date, ...(currency ? { currency, rate, ...(base ? { base } : {}) } : {}) } });
+    queue(gid, { id: uid(), type: 'payment.add', ccy: view(gid)?.currency, input: { id, from, to, amount, date, ...(currency ? { currency, rate, ...(base ? { base } : {}) } : {}) } });
     return { id };
   },
   /** entries: [{ kind: 'expense', input } | { kind: 'payment', input: { from, to, amount, date } }] (group currency). */
   importEntries(gid, entries, source) {
     const withIds = entries.map((x) => ({ kind: x.kind, input: { ...x.input, id: uid() } }));
-    queue(gid, { id: uid(), type: 'import', source, entries: withIds });
+    queue(gid, { id: uid(), type: 'import', ccy: view(gid)?.currency, source, entries: withIds });
   },
   setDeleted: (gid, expenseId, deleted) => queue(gid, { id: uid(), type: 'expense.delete', expenseId, deleted }),
 };

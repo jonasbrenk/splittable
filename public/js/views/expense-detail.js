@@ -43,7 +43,9 @@ export default {
           <div class="detail-amt">${formatMoney(e.amount, e.currency)}</div>
           ${e.currency !== g.currency
             ? html`<div class="sub">≈ ${formatMoney(e.base, g.currency)}</div>`
-            : ''}
+            : e.base !== e.amount // a settlement kept exact when the group currency was changed (rebase.js)
+              ? html`<div class="sub">zählt als ${formatMoney(e.base, g.currency)} · Ausgleich</div>`
+              : ''}
           <div class="sub">${dayLabel(e.date)}${isPay ? ' · Zahlung' : ` · ${category(e.category).name}`}</div>
           ${fx?.involved && fx.net !== 0
             ? html`<div class="detail-effect">${owedInline(fx.net, cur)}</div>`

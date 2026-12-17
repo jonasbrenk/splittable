@@ -13,6 +13,10 @@ import { shown } from '../ui/shown.js';
 import { notFound } from './group.js';
 import { navigate } from '../router.js';
 import { groupCsv } from '../core/csv.js';
+import { rebase, ratesNeeded } from '../core/rebase.js';
+import { ratesFor } from '../core/rates.js';
+import { formatMoney } from '../core/money.js';
+import { el } from '../ui/html.js';
 
 export function swatches(selected) {
   return html`<div class="swatches" role="radiogroup" aria-label="Farbe">
@@ -53,6 +57,50 @@ function memberSheet(g, m) {
   });
 }
 
+/**
+ * Changing the currency of a group with entries: shows every balance before and after (computed here with the same
+ * code and rates the server uses), then changes it for everyone.
+ */
+function currencySheet(g, to) {
+  const me = store.me(g.id);
+  const signed = (c, cur) => (c === 0 ? 'ausgeglichen' : `${c > 0 ? '+' : '−'}${formatMoney(Math.abs(c), cur)}`);
+  return openSheet({
+    title: `Gruppenwährung ${to}`,
+    cancel: true,
+    body: html`
+      <p class="sheet-text">Jede Ausgabe wird zum Kurs ihres eigenen Tages umgerechnet, als wäre die Gruppe von Anfang an in ${to} gewesen. Danach bleiben die Beträge fest. Was beglichen ist, bleibt beglichen.</p>
+      <div data-preview><div class="spinner"></div></div>`,
+    async mount(node, close) {
+      const box = node.querySelector('[data-preview]');
+      const rates = await ratesFor(ratesNeeded(g, to), to);
+      if (!rates) {
+        box.replaceWith(el(html`<p class="sheet-text bad-text">Kurse gerade nicht verfügbar. Mit Internet nochmal versuchen.</p>`));
+        return;
+      }
+      const before = balances(g);
+      const after = balances({ ...g, expenses: rebase(g, to, rates) });
+      const people = g.members.filter((m) => !m.archived || before[m.id] || after[m.id]);
+      box.replaceWith(el(html`<div>
+        <ul class="list card">
+          ${people.map((m) => html`<li class="row">
+            ${avatar(m, 'sm')}
+            <span class="row-main"><span class="row-title">${m.name}${m.id === me ? html` <span class="tag">Du</span>` : ''}</span><span class="sub">vorher ${signed(before[m.id] ?? 0, g.currency)}</span></span>
+            <span class="row-end">${owed(after[m.id] ?? 0, to, m.id === me)}</span>
+          </li>`)}
+        </ul>
+        <p class="sheet-text fx-hint">Gilt für alle in der Gruppe und erscheint im Verlauf.</p>
+        <div class="confirm-actions"><button class="btn primary" data-ok>Auf ${to} umstellen</button></div>
+      </div>`));
+      node.querySelector('[data-ok]').addEventListener('click', () => {
+        if (store.group(g.id)?.currency !== g.currency) return close(); // changed meanwhile
+        store.changeCurrency(g.id, to, rates);
+        close();
+        toast(`Gruppenwährung jetzt ${to}`);
+      });
+    },
+  });
+}
+
 /** Resolves true when the deletion is confirmed. */
 function confirmDelete(g) {
   const open = Object.values(balances(g)).some((v) => v !== 0);
@@ -72,7 +120,6 @@ export default {
     const bal = balances(g);
     const sh = shown(g);
     const members = [...g.members].sort((a, b) => a.archived - b.archived);
-    const locked = g.expenses.length > 0;
     const display = g.displayCurrency || g.currency;
     const payIn = g.payCurrency || g.currency;
 
@@ -109,13 +156,9 @@ export default {
         <h3 class="section-head">Währung</h3>
         <ul class="list card">
           <li>
-            ${locked
-              ? html`<div class="row">
-                  <span class="row-main"><span class="row-title">Gruppenwährung</span><span class="sub">Fest · alles wird darin verrechnet</span></span><span class="row-end sub">${g.currency}</span>
-                </div>`
-              : html`<button class="row" data-currency>
-                  <span class="row-main"><span class="row-title">Gruppenwährung</span><span class="sub">Alles wird darin verrechnet</span></span><span class="row-end sub">${g.currency}</span>${icon('chevron', 'row-chevron')}
-                </button>`}
+            <button class="row" data-currency>
+              <span class="row-main"><span class="row-title">Gruppenwährung</span><span class="sub">Alles wird darin verrechnet</span></span><span class="row-end sub">${g.currency}</span>${icon('chevron', 'row-chevron')}
+            </button>
           </li>
           <li>
             <button class="row" data-display>
@@ -178,10 +221,12 @@ export default {
       const emoji = await pickEmoji(g.emoji);
       if (emoji) store.updateGroup(g.id, { emoji });
     });
-    // Only while there are no entries (the server refuses it afterwards, see ops.js).
+    // Without entries simply set; with entries every entry is booked again (preview first, see rebase.js).
     on('[data-currency]', async () => {
       const currency = await pickCurrency(g.currency, g.currency);
-      if (currency && currency !== g.currency) store.updateGroup(g.id, { currency });
+      if (!currency || currency === g.currency) return;
+      if (g.expenses.length === 0) store.updateGroup(g.id, { currency });
+      else currencySheet(g, currency);
     });
     on('[data-display]', async () => {
       const c = await pickCurrency(g.displayCurrency || g.currency, g.currency);

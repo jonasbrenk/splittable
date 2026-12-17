@@ -24,15 +24,14 @@ async function fetchRates(date) {
   return null;
 }
 
-/** GET /api/rates?date=YYYY-MM-DD (missing or future: latest). */
-export async function rates(request, ctx) {
-  const url = new URL(request.url);
+/** The rate table of a date (missing or future: latest), as served by GET /api/rates; cached at the edge. */
+async function cached(origin, ctx, day) {
   const today = new Date().toISOString().slice(0, 10);
-  let date = url.searchParams.get('date') ?? today;
+  let date = day ?? today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date >= today || date < '2024-03-02') date = 'latest';
 
   const cache = caches.default;
-  const key = new Request(`${url.origin}/api/rates/${date}${date === 'latest' ? `-${today}` : ''}`);
+  const key = new Request(`${origin}/api/rates/${date}${date === 'latest' ? `-${today}` : ''}`);
   const hit = await cache.match(key);
   if (hit) return hit;
 
@@ -46,4 +45,30 @@ export async function rates(request, ctx) {
   });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
+}
+
+/** GET /api/rates?date=YYYY-MM-DD (missing or future: latest). */
+export async function rates(request, ctx) {
+  const url = new URL(request.url);
+  return cached(url.origin, ctx, url.searchParams.get('date'));
+}
+
+/**
+ * The rates for a change of group currency, from the same tables the app gets: { date: { CUR: units of `to` per 1 CUR } }
+ * for the pairs in `wanted` (same shape, values ignored), computed exactly like the app does (rates.js). Null when a
+ * table is unavailable.
+ */
+export async function ratesInto(origin, ctx, to, wanted) {
+  const out = {};
+  for (const [date, list] of Object.entries(wanted ?? {}).slice(0, 2000)) {
+    if (!list || typeof list !== 'object') continue;
+    const res = await cached(origin, ctx, date);
+    if (!res.ok) return null;
+    const { eur } = await res.json();
+    out[date] = {};
+    for (const cur of Object.keys(list)) {
+      if (eur[cur] && eur[to]) out[date][cur] = Number((eur[to] / eur[cur]).toPrecision(6));
+    }
+  }
+  return out;
 }
