@@ -86,7 +86,7 @@ export class Group extends DurableObject {
           const trial = structuredClone(d.g);
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
-          apply(trial, op, me);
+          apply(trial, op, me, true); // strict: every rate set (index.js puts them in)
           d.g = trial;
           changed = true;
           this.sql.exec('INSERT INTO ops VALUES (?, ?)', op.id, now.getTime());

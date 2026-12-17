@@ -102,7 +102,26 @@ test('payment in another currency counts at its rate', () => {
   assert.equal(p.currency, 'EUR');
   assert.equal(p.amount, 1000);
   assert.equal(balances(g).memberaaaaaa, 4000);
-  assert.throws(() => apply(g, { id: 'oppayfx00002', at: 't', type: 'payment.add', input: { id: 'payfx0000002', from: 'memberaaaaaa', to: 'memberbbbbbb', amount: 1000, date: '2026-11-30', currency: 'EUR' } }, 'memberaaaaaa'));
+  const noRate = { id: 'oppayfx00002', at: 't', type: 'payment.add', input: { id: 'payfx0000002', from: 'memberaaaaaa', to: 'memberbbbbbb', amount: 1000, date: '2026-11-30', currency: 'EUR' } };
+  assert.throws(() => apply(structuredClone(g), noRate, 'memberaaaaaa', true)); // the server needs the rate
+});
+
+test('in the app an entry without rate is noted (pending, counts 0) until the server has booked it', () => {
+  const g = newGroup({ id: 'grouppend001', name: 'T', emoji: 'x', color: 'ocean', currency: 'PEN', members: [{ id: 'memberaaaaaa', name: 'A' }, { id: 'memberbbbbbb', name: 'B' }], at: 't' });
+  const exp = { id: 'oppend000001', at: 't', type: 'expense.save', input: { id: 'expend000001', title: 'Essen', category: 'food', amount: 20000, currency: 'BOB', rate: null, date: '2026-12-12', paidBy: 'memberaaaaaa', split: { mode: 'equal', values: { memberaaaaaa: 1, memberbbbbbb: 1 } } } };
+  const pay = { id: 'oppend000002', at: 't', type: 'payment.add', input: { id: 'papend000001', from: 'memberbbbbbb', to: 'memberaaaaaa', amount: 500, date: '2026-12-12', currency: 'EUR' } };
+  const local = applyAll(g, [exp, pay], 'memberaaaaaa');
+  assert.deepEqual(local.expenses.map((e) => [e.pending, e.base]), [[true, 0], [true, 0]]);
+  assert.deepEqual(balances(local), { memberaaaaaa: 0, memberbbbbbb: 0 });
+  assert.throws(() => apply(structuredClone(g), exp, 'memberaaaaaa', true), OpError);
+  // On the server, with the rate of the day put in (index.js): booked.
+  const server = structuredClone(g);
+  apply(server, { ...exp, input: { ...exp.input, rate: 0.5 } }, 'memberaaaaaa', true);
+  assert.equal(server.expenses[0].base, 10000);
+  assert.equal(server.expenses[0].pending, undefined);
+  // Settling exactly needs no rate at all: booked as the open amount.
+  apply(server, { id: 'oppend000003', at: 't', type: 'payment.add', input: { id: 'papend000002', from: 'memberbbbbbb', to: 'memberaaaaaa', amount: 1234, base: 5000, date: '2026-12-12', currency: 'EUR' } }, 'memberbbbbbb', true);
+  assert.deepEqual(balances(server), { memberaaaaaa: 0, memberbbbbbb: 0 });
 });
 
 test('existing groups keep working unchanged (stored before this model, incl. an old currency conversion)', () => {

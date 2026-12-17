@@ -6,7 +6,6 @@ import { store } from '../store.js';
 import { navigate } from '../router.js';
 import { pickEmoji, pickCurrency, pickMember } from '../ui/pickers.js';
 import { readSplitwise, toEntries } from '../core/csv.js';
-import { getRate } from '../core/rates.js';
 import { toast } from '../ui/toast.js';
 import { pickPhoto } from '../ui/photo.js';
 import { swatches } from './settings.js';
@@ -152,14 +151,9 @@ export default {
       const { entries, skipped } = toEntries(im.rows, ids);
       const out = [];
       for (const e of entries) {
-        if (e.kind === 'expense') {
-          if (e.input.currency !== g.currency) e.input.rate = await getRate(e.input.currency, g.currency, e.input.date);
-          out.push(e);
-        } else {
-          // In its own currency, like expenses: the server puts in the rate of its day.
-          const rate = e.currency === g.currency ? 1 : await getRate(e.currency, g.currency, e.date);
-          out.push({ kind: 'payment', input: { from: e.from, to: e.to, amount: e.amount, currency: e.currency, rate, date: e.date } });
-        }
+        // Each in its own currency: the server puts in the rate of its day.
+        if (e.kind === 'expense') out.push({ kind: 'expense', input: { ...e.input, rate: e.input.currency === g.currency ? 1 : null } });
+        else out.push({ kind: 'payment', input: { from: e.from, to: e.to, amount: e.amount, currency: e.currency, date: e.date } });
       }
       store.importEntries(g.id, out, 'Splitwise');
       return `${entries.length} Einträge importiert${skipped ? `, ${skipped} ohne Wirkung übersprungen` : ''}`;
@@ -172,12 +166,6 @@ export default {
       if (d.imported) {
         // Everyone in the file must be in the group, even if removed from the list meanwhile.
         for (const n of d.imported.members) if (n !== d.imported.meName && !d.others.includes(n)) d.others.push(n);
-        // Rates for other currencies are needed before anything is created.
-        const foreign = [...new Set(d.imported.rows.filter((r) => r.currency !== d.currency).map((r) => `${r.currency}|${r.date}`))];
-        save.disabled = true;
-        const rates = await Promise.all(foreign.map((k) => getRate(k.split('|')[0], d.currency, k.split('|')[1]).catch(() => null)));
-        save.disabled = false;
-        if (rates.some((r) => !r)) return toast('Kurse nicht verfügbar – Verbindung prüfen', { error: true });
       }
       const g = store.createGroup({
         name: d.name.trim(),

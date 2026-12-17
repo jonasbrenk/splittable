@@ -36,7 +36,7 @@ export function rebase(g, to, rates) {
     for (const [id, c] of Object.entries(e.shares)) bal[id] = (bal[id] ?? 0) - c;
   };
   // In the order they were entered: what the balances were when a payment was made.
-  return g.expenses.map((e) => {
+  return g.expenses.map(({ pending, ...e }) => {
     const rate = rateOf(rates, e, to);
     let n;
     if (e.type === 'expense') {
@@ -45,7 +45,7 @@ export function rebase(g, to, rates) {
     } else {
       const recv = Object.keys(e.shares)[0];
       let base = Math.round(e.amount * rate);
-      if (!e.deleted) {
+      if (!e.deleted && !pending) {
         const owed = -(old[e.paidBy] ?? 0); // what the payer owed before (old currency)
         const due = old[recv] ?? 0; // what the receiver had to get
         const owedNow = -(next[e.paidBy] ?? 0);
@@ -59,7 +59,7 @@ export function rebase(g, to, rates) {
       base = Math.max(1, base);
       n = { ...e, rate: e.currency === to && base === e.amount ? 1 : Number((base / e.amount).toPrecision(6)), base, shares: { [recv]: base } };
     }
-    if (!e.deleted) {
+    if (!e.deleted && !pending) {
       add(old, e);
       add(next, n);
     }

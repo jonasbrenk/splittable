@@ -64,7 +64,7 @@ function validity(d) {
     amount,
     split,
     splitOk: s.ok,
-    ok: !!amount && d.title.trim() !== '' && s.ok && d.rate > 0,
+    ok: !!amount && d.title.trim() !== '' && s.ok,
   };
 }
 
@@ -218,12 +218,9 @@ export default {
       }
       const fx = form.querySelector('.fx-line');
       if (fx) {
-        fx.hidden = d.currency === g.currency;
-        if (d.currency !== g.currency) {
-          const base = v.amount ? formatMoney(Math.round(v.amount * d.rate), g.currency) : '–';
-          fx.querySelector('span').textContent = d.rate ? `≈ ${base}` : 'Kein Kurs · erst mit Internet speichern';
-          fx.classList.toggle('bad', !d.rate);
-        }
+        // Only to show: the server books it at the rate of its day (offline it is noted until then).
+        fx.hidden = d.currency === g.currency || !d.rate;
+        if (!fx.hidden) fx.querySelector('span').textContent = `≈ ${v.amount ? formatMoney(Math.round(v.amount * d.rate), g.currency) : '–'}`;
       }
       persist();
     };
@@ -364,7 +361,7 @@ export default {
         category: d.category ?? 'other',
         amount: v.amount,
         currency: d.currency,
-        rate: d.rate,
+        rate: d.currency === g.currency ? 1 : null, // the server puts in the rate of the day
         date: d.date,
         paidBy: d.paidBy,
         split: v.split,

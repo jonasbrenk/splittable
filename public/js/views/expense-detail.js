@@ -41,7 +41,9 @@ export default {
           ${catTile(isPay ? null : e.category, 'xl')}
           <h1>${isPay ? html`${name(e.paidBy)} ${icon('arrow', 'inline')} ${name(to)}` : e.title}</h1>
           <div class="detail-amt">${formatMoney(e.amount, e.currency)}</div>
-          ${e.currency !== g.currency
+          ${e.pending
+            ? html`<div class="sub">vorgemerkt · Kurs des Tages folgt</div>`
+            : e.currency !== g.currency
             ? html`<div class="sub">≈ ${formatMoney(e.base, g.currency)}</div>`
             : e.base !== e.amount // a settlement kept exact when the group currency was changed (rebase.js)
               ? html`<div class="sub">zählt als ${formatMoney(e.base, g.currency)} · Ausgleich</div>`

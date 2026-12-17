@@ -48,13 +48,22 @@ export function newGroup({ id, name, emoji, color, photo: p = null, currency, me
   };
 }
 
-function expenseInput(g, i) {
+// A rate (units of the group currency per unit of the entry's) comes from the server (src/rates.js puts in the rate of
+// the entry's day). The app sends none: until the server has it, an entry in another currency is pending (counts 0).
+// `strict` (on the server): required.
+const rateFor = (g, currency, r, strict) => {
+  if (currency === g.currency) return 1;
+  if (r == null) return need(!strict, 'rate') && null;
+  return need(typeof r === 'number' && r > 0 && r < 1e7, 'rate') && r;
+};
+
+function expenseInput(g, i, strict) {
   need(i && typeof i === 'object', 'input');
   need(ID.test(i.id), 'id');
   need(CATEGORIES.some((c) => c.id === i.category), 'category');
   need(KNOWN_CURRENCIES.includes(i.currency), 'currency');
   need(DATE.test(i.date), 'date');
-  need(typeof i.rate === 'number' && i.rate > 0 && i.rate < 1e7, 'rate');
+  const rate = rateFor(g, i.currency, i.rate, strict);
   member(g, i.paidBy);
   const s = i.split;
   need(s && ['equal', 'exact', 'percent', 'shares'].includes(s.mode) && s.values && typeof s.values === 'object', 'split');
@@ -70,7 +79,7 @@ function expenseInput(g, i) {
     category: i.category,
     amount,
     currency: i.currency,
-    rate: i.rate,
+    rate,
     date: i.date,
     paidBy: i.paidBy,
     split: { mode: s.mode, values: s.values },
@@ -83,7 +92,7 @@ function log(g, op, actor, action, expenseId, extra) {
   g.log.push({ id: op.id, at: op.at, by: actor, action, expenseId, ...extra });
 }
 
-function paymentInput(g, i) {
+function paymentInput(g, i, strict) {
   need(ID.test(i.id) && !g.expenses.some((e) => e.id === i.id), 'id');
   need(i.from !== i.to, 'same person');
   member(g, i.from);
@@ -92,25 +101,26 @@ function paymentInput(g, i) {
   // Own currency optional (default: the group's); then `rate` = group currency per unit, as for expenses.
   const currency = i.currency ?? g.currency;
   need(KNOWN_CURRENCIES.includes(currency), 'currency');
-  const rate = currency === g.currency ? 1 : i.rate;
-  need(typeof rate === 'number' && rate > 0 && rate < 1e7, 'rate');
   const amount = cents(i.amount);
+  const exactGiven = currency !== g.currency && i.base !== undefined;
+  let rate = rateFor(g, currency, i.rate, strict && !exactGiven);
   // `base`: the exact amount in the group currency it settles (a full settlement in another currency), so the debt
   // closes to the cent whatever the rounding. Must agree with the rate within 25 % (rates may be a few days old),
   // plus the rounding of the paid amount to whole cents (decisive for tiny leftovers: 0.01 PEN paid as 0.01 €).
   let base;
-  if (currency !== g.currency && i.base !== undefined) {
+  if (exactGiven) {
     base = cents(i.base);
-    need(Math.abs(base - amount * rate) <= amount * rate * 0.25 + rate + 1, 'base');
+    if (rate === null) rate = Number((base / amount).toPrecision(6));
+    else need(Math.abs(base - amount * rate) <= amount * rate * 0.25 + rate + 1, 'base');
   }
   return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date }, g.currency);
 }
 
 /**
  * Applies `op` to group `g` (mutates). `actor` is the member id of whoever made the change.
- * Throws OpError when the op is invalid; then `g` is unchanged.
+ * Throws OpError when the op is invalid; then `g` is unchanged. `strict`: on the server (rates required).
  */
-export function apply(g, op, actor) {
+export function apply(g, op, actor, strict = false) {
   need(op && ID.test(op.id) && typeof op.at === 'string', 'op');
   // Amounts and rates in an op are meant for the group currency it was made in (`ccy`). Made before someone changed
   // it (offline), they would be booked wrongly: refused.
@@ -173,7 +183,7 @@ export function apply(g, op, actor) {
       return;
     }
     case 'expense.save': {
-      const input = expenseInput(g, op.input);
+      const input = expenseInput(g, op.input, strict);
       const built = buildExpense(input, g.currency);
       const i = g.expenses.findIndex((e) => e.id === built.id);
       if (i >= 0) {
@@ -187,7 +197,7 @@ export function apply(g, op, actor) {
       return;
     }
     case 'payment.add': {
-      const e = paymentInput(g, op.input ?? {});
+      const e = paymentInput(g, op.input ?? {}, strict);
       g.expenses.push({ ...e, createdAt: op.at, createdBy: actor });
       log(g, op, actor, 'add', e.id);
       return;
@@ -199,10 +209,10 @@ export function apply(g, op, actor) {
       for (const x of op.entries) {
         let e;
         if (x?.kind === 'expense') {
-          const input = expenseInput(g, x.input);
+          const input = expenseInput(g, x.input, strict);
           need(!g.expenses.some((y) => y.id === input.id), 'id');
           e = buildExpense(input, g.currency);
-        } else if (x?.kind === 'payment') e = paymentInput(g, x.input ?? {});
+        } else if (x?.kind === 'payment') e = paymentInput(g, x.input ?? {}, strict);
         else fail('entry');
         g.expenses.push({ ...e, createdAt: op.at, createdBy: actor, imported: source });
         log(g, op, actor, 'import', e.id, { source });

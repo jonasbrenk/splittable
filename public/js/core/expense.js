@@ -8,12 +8,14 @@ export function uid() {
 
 /**
  * input: { id?, title, category, amount (cents, in `currency`), currency, rate, date, paidBy, split }
- * rate: units of the group currency per unit of `currency`.
+ * rate: units of the group currency per unit of `currency`; null: not known yet (pending until the server sets it,
+ * counts 0 meanwhile).
  */
 export function buildExpense(input, baseCurrency) {
   const id = input.id ?? uid();
   const foreign = input.currency !== baseCurrency;
-  const base = foreign ? Math.round(input.amount * input.rate) : input.amount;
+  const pending = foreign && input.rate == null;
+  const base = !foreign ? input.amount : pending ? 0 : Math.round(input.amount * input.rate);
   const original = splitShares(input.amount, input.split, id);
   return {
     id,
@@ -27,10 +29,11 @@ export function buildExpense(input, baseCurrency) {
     date: input.date,
     paidBy: input.paidBy,
     split: input.split,
-    shares: foreign ? rescale(original, base, id) : original,
+    shares: pending ? Object.fromEntries(Object.keys(original).map((k) => [k, 0])) : foreign ? rescale(original, base, id) : original,
     note: input.note?.trim() || '',
     photo: input.photo ?? null,
     deleted: false,
+    ...(pending ? { pending: true } : {}),
   };
 }
 
@@ -38,9 +41,10 @@ export function buildExpense(input, baseCurrency) {
  * rate: units of the group currency per unit of `currency` (only when they differ).
  * exact: the amount in the group currency, when known exactly (a full settlement); otherwise amount × rate.
  */
-export function buildPayment({ id, from, to, amount, currency, date, rate = 1, base: exact }, baseCurrency = currency) {
+export function buildPayment({ id, from, to, amount, currency, date, rate = null, base: exact }, baseCurrency = currency) {
   const foreign = currency !== baseCurrency;
-  const base = !foreign ? amount : (exact ?? Math.round(amount * rate));
+  const pending = foreign && exact == null && rate == null; // rate not known yet: counts 0 until the server sets it
+  const base = !foreign ? amount : (exact ?? (pending ? 0 : Math.round(amount * rate)));
   return {
     id: id ?? uid(),
     type: 'payment',
@@ -55,6 +59,7 @@ export function buildPayment({ id, from, to, amount, currency, date, rate = 1, b
     split: null,
     shares: { [to]: base },
     deleted: false,
+    ...(pending ? { pending: true } : {}),
   };
 }
 

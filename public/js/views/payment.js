@@ -87,13 +87,13 @@ export default {
     const save = root.querySelector('[data-save]');
     const nm = (id) => (id === me ? 'Du' : shortName(g, id));
 
-    const valid = () => !!parseAmount(d.text) && d.from !== d.to && (d.rate > 0 || (foreign() && !!settles()));
+    const valid = () => !!parseAmount(d.text) && d.from !== d.to;
     const foreign = () => d.currency !== g.currency;
     // In another currency: "≈ amount in group currency" (the server puts in the exact rate of the day).
     const fxText = () => {
       const exact = settles();
       if (exact) return `= ${formatMoney(exact, g.currency)} · alles ausgeglichen`;
-      if (!d.rate) return 'Kein Kurs · erst mit Internet speichern';
+      if (!d.rate) return 'Kurs des Tages folgt';
       const a = parseAmount(d.text);
       return `≈ ${a ? formatMoney(Math.round(a * d.rate), g.currency) : `– ${g.currency}`}`;
     };
@@ -111,7 +111,7 @@ export default {
           <button class="cur-chip" data-cur aria-label="Währung">${d.currency}</button>
           <input class="amount-input" inputmode="decimal" placeholder="0,00" value="${d.text}" aria-label="Betrag" autocomplete="off">
         </div>
-        <p class="fx-line ${d.rate || settles() ? '' : 'bad'}" ${foreign() ? '' : 'hidden'}><span>${fxText()}</span></p>
+        <p class="fx-line" ${foreign() ? '' : 'hidden'}><span>${fxText()}</span></p>
         <div class="meta-row center">
           <label class="chip soft date-chip">${icon('calendar')}<span>${d.date === today() ? 'Heute' : dayLabel(d.date) === 'Gestern' ? 'Gestern' : shortDate(d.date)}</span>
             <input type="date" value="${d.date}" max="${today()}" aria-label="Datum">
@@ -166,9 +166,8 @@ export default {
       if (!valid()) return;
       const amount = parseAmount(d.text);
       const exact = foreign() ? settles() : null;
-      // Settling in another currency without a rate: the rate follows from the exact amount.
-      const rate = d.rate || (exact ? exact / amount : 0);
-      const e = store.addPayment(g.id, { from: d.from, to: d.to, amount, date: d.date, ...(foreign() ? { currency: d.currency, rate, ...(exact ? { base: exact } : {}) } : {}) });
+      // No rate: the server puts in the rate of the day. Settling exactly: booked as the open amount.
+      const e = store.addPayment(g.id, { from: d.from, to: d.to, amount, date: d.date, ...(foreign() ? { currency: d.currency, ...(exact ? { base: exact } : {}) } : {}) });
       sessionStorage.setItem('sf-flash', e.id);
       back(`/g/${g.id}/salden`);
       toast(`${formatMoney(amount, d.currency)} erfasst`);
