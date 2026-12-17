@@ -18,7 +18,11 @@
   --neg: #d64f2e;
   --neg-soft: rgba(214, 79, 46, 0.1);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
-  --safe-t: env(safe-area-inset-top, 0px);
+  /* iOS 27 blurs the page below the status bar further down than iOS 26 (over the upper half of the bar buttons).
+     The version cannot be told from a web page, so every device with a top inset (iPhone, iPad as an app) gets
+     --top-gap more: every bar, header and button sits below --safe-t. Without a top inset (desktop): 0. */
+  --top-gap: clamp(0px, env(safe-area-inset-top, 0px) * 100, 20px);
+  --safe-t: calc(env(safe-area-inset-top, 0px) + var(--top-gap));
   --safe-b: env(safe-area-inset-bottom, 0px);
   --bar-h: calc(var(--safe-t) + 56px);
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
@@ -1282,7 +1286,7 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 
 #install-banner {
   position: fixed;
-  top: env(safe-area-inset-top, 0px);
+  top: calc(env(safe-area-inset-top, 0px) + var(--top-gap));
   left: 0;
   right: 0;
   z-index: 150;
@@ -1295,7 +1299,7 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
   font-size: 14px;
 }
 /* The banner's height counts as part of the top safe area: all bars and headers move below it. */
-html.has-install-banner { --safe-t: calc(env(safe-area-inset-top, 0px) + 40px); }
+html.has-install-banner { --safe-t: calc(env(safe-area-inset-top, 0px) + var(--top-gap) + 40px); }
 .install-banner-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; text-align: left; color: inherit; }
 .install-banner-main img { flex: none; border-radius: 6px; }
 .install-banner-main span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }

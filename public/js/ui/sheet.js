@@ -10,6 +10,12 @@ const root = () => document.getElementById('overlay');
 // 2. A sheet moves up only as far as the focused field needs to clear the keyboard (--lift, often 0), never
 //    into the status bar, gliding like the keyboard. Its content can scroll above the keyboard (--kb padding).
 const vv = window.visualViewport;
+// --safe-t in px (a calc() with env(), so measured rather than read).
+let probe;
+function safeTopPx() {
+  probe ??= document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:absolute;visibility:hidden;pointer-events:none;height:var(--safe-t);width:0' }));
+  return probe.offsetHeight;
+}
 // The screen height without keyboard. innerHeight is no help: on iOS it shrinks with the keyboard too.
 let fullH = Math.max(window.innerHeight, vv?.height ?? 0);
 addEventListener('orientationchange', () => (fullH = 0));
@@ -68,7 +74,7 @@ function liftSheet() {
   const r = { bottom: field.getBoundingClientRect().bottom - pan };
   const s = { top: sheet.getBoundingClientRect().top - pan };
   const keyboardTop = fullH - kbNow;
-  const safeTop = parseFloat(getComputedStyle(html).getPropertyValue('--safe-t')) || 0;
+  const safeTop = safeTopPx();
   // Positions as if the sheet were not lifted at all.
   const need = r.bottom + current + 16 - keyboardTop;
   const room = s.top + current - safeTop - 10;
