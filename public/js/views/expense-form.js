@@ -42,7 +42,7 @@ function initialDraft(g, e) {
   values[e.split.mode] = { ...e.split.values };
   return {
     title: e.title, category: e.category, categoryTouched: true, amountText: formatAmount(e.amount),
-    currency: e.currency, rate: e.rate, rateTouched: true, date: e.date, paidBy: e.paidBy, mode: e.split.mode, values,
+    currency: e.currency, rate: e.rate, date: e.date, paidBy: e.paidBy, mode: e.split.mode, values,
     note: e.note ?? '', photo: e.photo ?? null,
   };
 }
@@ -221,7 +221,7 @@ export default {
         fx.hidden = d.currency === g.currency;
         if (d.currency !== g.currency) {
           const base = v.amount ? formatMoney(Math.round(v.amount * d.rate), g.currency) : '–';
-          fx.querySelector('span').textContent = d.rate ? `≈ ${base}` : 'Kurs eingeben';
+          fx.querySelector('span').textContent = d.rate ? `≈ ${base}` : 'Kein Kurs · erst mit Internet speichern';
           fx.classList.toggle('bad', !d.rate);
         }
       }
@@ -235,7 +235,7 @@ export default {
           <button class="cur-chip" data-cur>${d.currency}</button>
           <input class="amount-input" inputmode="decimal" placeholder="0,00" value="${d.amountText}" aria-label="Betrag" autocomplete="off">
         </div>
-        <button class="fx-line link" hidden><span></span>${icon('pencil', 'inline')}</button>
+        <p class="fx-line" hidden><span></span></p>
         <div class="title-row">
           <button class="cat-btn" data-cat aria-label="Kategorie: ${category(d.category ?? 'other').name}">${catTile(d.category ?? 'other')}</button>
           <input class="title-input" placeholder="Wofür?" value="${d.title}" enterkeyhint="done" autocomplete="off" aria-label="Beschreibung">
@@ -308,18 +308,8 @@ export default {
         const c = await pickCurrency(d.currency, g.currency);
         if (c && c !== d.currency) {
           d.currency = c;
-          d.rateTouched = false;
           d.rate = await getRate(c, g.currency, d.date);
           renderForm();
-        }
-      });
-      form.querySelector('.fx-line').addEventListener('click', async () => {
-        const t = await promptText({ title: `Kurs: 1 ${d.currency} = … ${g.currency}`, value: d.rate ? String(d.rate).replace('.', ',') : '', inputmode: 'decimal' });
-        const r = t && Number(t.replace(',', '.'));
-        if (r > 0) {
-          d.rate = r;
-          d.rateTouched = true;
-          refreshState();
         }
       });
       form.querySelector('[data-payer]').addEventListener('click', async () => {
@@ -358,8 +348,8 @@ export default {
       form.querySelector('input[type=date]').addEventListener('change', async (e) => {
         if (e.target.value) {
           d.date = e.target.value;
-          // Each expense uses the rate of its day, unless typed in by hand.
-          if (d.currency !== g.currency && !d.rateTouched) d.rate = (await getRate(d.currency, g.currency, d.date)) ?? d.rate;
+          // Each expense uses the rate of its day (the server puts in the exact one when it gets the entry).
+          if (d.currency !== g.currency) d.rate = (await getRate(d.currency, g.currency, d.date)) ?? d.rate;
           renderForm();
         }
       });

@@ -72,3 +72,26 @@ export async function ratesInto(origin, ctx, to, wanted) {
   }
   return out;
 }
+
+/**
+ * Puts the rate of its day into every entry of an op in another currency than the group's (`op.ccy`, which the op is
+ * refused without matching, see ops.js): typed-in or stale rates from the app never count. False when a table is
+ * unavailable (the app sends the op again later). Ops without `ccy` (older apps) keep their rate.
+ */
+export async function fillRates(origin, ctx, op) {
+  const to = op?.ccy;
+  if (typeof to !== 'string') return true;
+  const inputs = op.type === 'expense.save' || op.type === 'payment.add' ? [op.input] : op.type === 'import' && Array.isArray(op.entries) ? op.entries.map((x) => x?.input) : [];
+  const tables = new Map();
+  for (const i of inputs) {
+    if (!i || typeof i.currency !== 'string' || i.currency === to || typeof i.date !== 'string') continue;
+    if (!tables.has(i.date)) {
+      const res = await cached(origin, ctx, i.date);
+      if (!res.ok) return false;
+      tables.set(i.date, (await res.json()).eur);
+    }
+    const eur = tables.get(i.date);
+    if (eur[i.currency] && eur[to]) i.rate = Number((eur[to] / eur[i.currency]).toPrecision(6));
+  }
+  return true;
+}

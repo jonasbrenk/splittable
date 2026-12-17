@@ -103,7 +103,7 @@ function summary(g, me) {
 
 /* ---------- Ausgaben ---------- */
 
-function expenseRow(g, e, me) {
+function expenseRow(g, e, me, pending = false) {
   const payer = memberName(g, e.paidBy, me);
   let title;
   let sub;
@@ -132,7 +132,7 @@ function expenseRow(g, e, me) {
         ${catTile(e.type === 'payment' ? null : e.category)}
         <span class="row-main">
           <span class="row-title">${title}</span>
-          <span class="sub">${sub}</span>
+          <span class="sub">${sub}${pending ? html` · <span class="pending">vorgemerkt</span>` : ''}</span>
         </span>
         <span class="row-end">${right}</span>
       </a>
@@ -144,6 +144,7 @@ function expensesList(g, me) {
   if (!list.length) {
     return html`<div class="empty">${illustration('receipt')}<p>Noch keine Ausgaben</p></div>`;
   }
+  const pending = store.pendingIds(g.id);
   const days = [];
   for (const e of list) {
     if (days.at(-1)?.date !== e.date) days.push({ date: e.date, items: [] });
@@ -153,7 +154,7 @@ function expensesList(g, me) {
     (d) => html`
       <section class="day">
         <h3 class="day-head">${dayLabel(d.date)}</h3>
-        <ul class="list card">${d.items.map((e) => expenseRow(g, e, me))}</ul>
+        <ul class="list card">${d.items.map((e) => expenseRow(g, e, me, pending.has(e.id)))}</ul>
       </section>`,
   )}`;
 }

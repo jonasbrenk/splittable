@@ -1432,3 +1432,4 @@ html:not(.signed-in) #install-banner { padding-right: 12px; }
 /* No visible scrollbars anywhere (page, sheets, lists); scrolling itself is unchanged. */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.sub .pending { color: var(--text-2); font-weight: 600; }

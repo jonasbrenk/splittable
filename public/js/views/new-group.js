@@ -156,8 +156,9 @@ export default {
           if (e.input.currency !== g.currency) e.input.rate = await getRate(e.input.currency, g.currency, e.input.date);
           out.push(e);
         } else {
+          // In its own currency, like expenses: the server puts in the rate of its day.
           const rate = e.currency === g.currency ? 1 : await getRate(e.currency, g.currency, e.date);
-          out.push({ kind: 'payment', input: { from: e.from, to: e.to, amount: Math.round(e.amount * rate), date: e.date } });
+          out.push({ kind: 'payment', input: { from: e.from, to: e.to, amount: e.amount, currency: e.currency, rate, date: e.date } });
         }
       }
       store.importEntries(g.id, out, 'Splitwise');

@@ -6,7 +6,7 @@ import { formatAmount, formatMoney, parseAmount, convertShown } from '../core/mo
 import { today } from '../core/expense.js';
 import { store } from '../store.js';
 import { back } from '../router.js';
-import { pickMember, pickCurrency, promptText } from '../ui/pickers.js';
+import { pickMember, pickCurrency } from '../ui/pickers.js';
 import { getRate, latestRate } from '../core/rates.js';
 import { transfers } from '../core/balances.js';
 import { toast } from '../ui/toast.js';
@@ -52,7 +52,6 @@ export default {
       date: today(),
       currency: g.payCurrency || g.currency,
       rate: 1,
-      rateTouched: false,
     };
     // Another default currency: the rate may still be loading (then the amount follows once it is there). With no rate
     // at all (first time offline), the group currency, so the amount is right.
@@ -62,7 +61,7 @@ export default {
         .catch(() => null)
         .then((r) => {
           if (d.currency === g.currency) return;
-          if (r && !d.rateTouched) d.rate = r;
+          if (r) d.rate = r;
           if (!d.rate) {
             d.currency = g.currency;
             d.rate = 1;
@@ -90,11 +89,11 @@ export default {
 
     const valid = () => !!parseAmount(d.text) && d.from !== d.to && (d.rate > 0 || (foreign() && !!settles()));
     const foreign = () => d.currency !== g.currency;
-    // In another currency: "≈ amount in group currency", tap to type the rate.
+    // In another currency: "≈ amount in group currency" (the server puts in the exact rate of the day).
     const fxText = () => {
       const exact = settles();
       if (exact) return `= ${formatMoney(exact, g.currency)} · alles ausgeglichen`;
-      if (!d.rate) return 'Kurs eingeben';
+      if (!d.rate) return 'Kein Kurs · erst mit Internet speichern';
       const a = parseAmount(d.text);
       return `≈ ${a ? formatMoney(Math.round(a * d.rate), g.currency) : `– ${g.currency}`}`;
     };
@@ -112,7 +111,7 @@ export default {
           <button class="cur-chip" data-cur aria-label="Währung">${d.currency}</button>
           <input class="amount-input" inputmode="decimal" placeholder="0,00" value="${d.text}" aria-label="Betrag" autocomplete="off">
         </div>
-        <button class="fx-line link ${d.rate ? '' : 'bad'}" ${foreign() ? '' : 'hidden'}><span>${fxText()}</span>${icon('pencil', 'inline')}</button>
+        <p class="fx-line ${d.rate || settles() ? '' : 'bad'}" ${foreign() ? '' : 'hidden'}><span>${fxText()}</span></p>
         <div class="meta-row center">
           <label class="chip soft date-chip">${icon('calendar')}<span>${d.date === today() ? 'Heute' : dayLabel(d.date) === 'Gestern' ? 'Gestern' : shortDate(d.date)}</span>
             <input type="date" value="${d.date}" max="${today()}" aria-label="Datum">
@@ -130,18 +129,8 @@ export default {
         const c = await pickCurrency(d.currency, g.currency);
         if (c && c !== d.currency) {
           d.currency = c;
-          d.rateTouched = false;
           d.rate = c === g.currency ? 1 : await getRate(c, g.currency, d.date).catch(() => null);
           suggest();
-          render();
-        }
-      });
-      pay.querySelector('.fx-line').addEventListener('click', async () => {
-        const t = await promptText({ title: `Kurs: 1 ${d.currency} = … ${g.currency}`, value: d.rate ? String(d.rate).replace('.', ',') : '', inputmode: 'decimal' });
-        const r = t && Number(t.replace(',', '.'));
-        if (r > 0) {
-          d.rate = r;
-          d.rateTouched = true;
           render();
         }
       });
@@ -160,8 +149,8 @@ export default {
         if (e.target.value) {
           d.date = e.target.value;
           render();
-          // The rate of that day, unless typed in by hand.
-          if (foreign() && !d.rateTouched) {
+          // The rate of that day.
+          if (foreign()) {
             getRate(d.currency, g.currency, d.date).then((r) => {
               if (r) {
                 d.rate = r;

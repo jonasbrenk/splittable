@@ -194,6 +194,17 @@ export const store = {
   user: () => user,
   online: () => online,
   pending: () => outbox.length,
+  /** Ids of entries with changes not yet at the server ("vorgemerkt"; their rate is set there). */
+  pendingIds(gid) {
+    const ids = new Set();
+    for (const o of outbox) {
+      if (o.gid !== gid || o.kind !== 'op') continue;
+      if (o.op.input?.id) ids.add(o.op.input.id);
+      if (o.op.expenseId) ids.add(o.op.expenseId);
+      for (const x of o.op.entries ?? []) if (x?.input?.id) ids.add(x.input.id);
+    }
+    return ids;
+  },
 
   // ---- account ----
   async register(name, email, password, remember = true) {
