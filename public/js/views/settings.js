@@ -9,7 +9,6 @@ import { confirmDanger } from '../ui/confirm.js';
 import { pickEmoji, pickCurrency, promptText } from '../ui/pickers.js';
 import { pickPhoto } from '../ui/photo.js';
 import { toast } from '../ui/toast.js';
-import { shown } from '../ui/shown.js';
 import { notFound } from './group.js';
 import { navigate } from '../router.js';
 import { groupCsv } from '../core/csv.js';
@@ -118,9 +117,7 @@ export default {
     if (!g) return notFound;
     const me = store.me(g.id);
     const bal = balances(g);
-    const sh = shown(g);
     const members = [...g.members].sort((a, b) => a.archived - b.archived);
-    const display = g.displayCurrency || g.currency;
     const payIn = g.payCurrency || g.currency;
 
     return html`
@@ -161,11 +158,6 @@ export default {
             </button>
           </li>
           <li>
-            <button class="row" data-display>
-              <span class="row-main"><span class="row-title">Salden anzeigen in</span><span class="sub">${display === g.currency ? 'Wie Gruppenwährung' : 'Zum heutigen Kurs umgerechnet'}</span></span><span class="row-end sub">${display}</span>${icon('chevron', 'row-chevron')}
-            </button>
-          </li>
-          <li>
             <button class="row" data-pay-currency>
               <span class="row-main"><span class="row-title">Zahlungen in</span><span class="sub">Vorauswahl für Zahlungen</span></span><span class="row-end sub">${payIn}</span>${icon('chevron', 'row-chevron')}
             </button>
@@ -180,7 +172,7 @@ export default {
                 <button class="row ${m.archived ? 'dim' : ''}" data-member="${m.id}">
                   ${avatar(m, 'sm')}
                   <span class="row-main"><span class="row-title">${m.name}${m.id === me ? html` <span class="tag">Du</span>` : ''}</span></span>
-                  <span class="row-end">${bal[m.id] ? owed(sh.of(bal[m.id]), sh.currency, m.id === me) : ''}</span>
+                  <span class="row-end">${bal[m.id] ? owed(bal[m.id], g.currency, m.id === me) : ''}</span>
                 </button>
               </li>`,
           )}
@@ -227,10 +219,6 @@ export default {
       if (!currency || currency === g.currency) return;
       if (g.expenses.length === 0) store.updateGroup(g.id, { currency });
       else currencySheet(g, currency);
-    });
-    on('[data-display]', async () => {
-      const c = await pickCurrency(g.displayCurrency || g.currency, g.currency);
-      if (c && c !== (g.displayCurrency || g.currency)) store.updateGroup(g.id, { displayCurrency: c === g.currency ? null : c });
     });
     on('[data-pay-currency]', async () => {
       const c = await pickCurrency(g.payCurrency || g.currency, g.currency);

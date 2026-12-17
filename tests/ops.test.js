@@ -54,22 +54,21 @@ test('group currency is fixed once there are entries: nothing is ever converted'
   assert.deepEqual(g.expenses, before);
 });
 
-test('balances can be shown and payments made in another currency; the group currency is the default', () => {
+test('payments can default to another currency; the group currency is the default', () => {
   const g = base();
-  apply(g, { id: 'op22xxxx', at, type: 'group.update', patch: { displayCurrency: 'EUR', payCurrency: 'USD' } }, 'aaaaaa');
-  assert.deepEqual([g.displayCurrency, g.payCurrency], ['EUR', 'USD']);
-  apply(g, { id: 'op23xxxx', at, type: 'group.update', patch: { displayCurrency: 'PEN', payCurrency: null } }, 'aaaaaa');
-  assert.deepEqual([g.displayCurrency, g.payCurrency], [null, null]); // the group currency is stored as the default
-  assert.throws(() => apply(g, { id: 'op24xxxx', at, type: 'group.update', patch: { displayCurrency: 'XYZ1' } }, 'aaaaaa'), OpError);
+  apply(g, { id: 'op22xxxx', at, type: 'group.update', patch: { payCurrency: 'USD' } }, 'aaaaaa');
+  assert.equal(g.payCurrency, 'USD');
+  apply(g, { id: 'op23xxxx', at, type: 'group.update', patch: { payCurrency: 'PEN' } }, 'aaaaaa');
+  assert.equal(g.payCurrency, null); // the group currency is stored as the default
+  assert.throws(() => apply(g, { id: 'op24xxxx', at, type: 'group.update', patch: { payCurrency: 'XYZ1' } }, 'aaaaaa'), OpError);
 });
 
-test('settled in EUR stays settled when shown in PEN (the bug this model fixes)', () => {
+test('settled in EUR stays settled when the open amounts are offered in PEN', () => {
   const g = newGroup({ id: 'grpeur001', name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', at, members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }, { id: 'cccccc', name: 'C' }] });
   const eq = { mode: 'equal', values: { aaaaaa: 1, bbbbbb: 1, cccccc: 1 } };
   apply(g, { id: 'op30xxxx', at, type: 'expense.save', input: { id: 'ex30xxxx', title: 'Essen', category: 'food', amount: 2500, currency: 'EUR', rate: 1, date: '2026-11-01', paidBy: 'aaaaaa', split: eq } }, 'aaaaaa');
   apply(g, { id: 'op31xxxx', at, type: 'expense.save', input: { id: 'ex31xxxx', title: 'Bus', category: 'transport', amount: 18000, currency: 'PEN', rate: 0.2556, date: '2026-11-03', paidBy: 'bbbbbb', split: eq } }, 'aaaaaa');
   for (const t of transfers(g)) apply(g, { id: `op${t.from}${t.to}`.slice(0, 32), at, type: 'payment.add', input: { id: `pa${t.from}${t.to}`.slice(0, 32), ...t, date: '2026-11-09' } }, 'aaaaaa');
-  apply(g, { id: 'op32xxxx', at, type: 'group.update', patch: { displayCurrency: 'PEN' } }, 'aaaaaa');
   const shownPen = Object.values(balances(g)).map((c) => convertShown(c, 3.9123));
   assert.deepEqual(shownPen, [0, 0, 0]);
 });
@@ -141,7 +140,7 @@ test('existing groups keep working unchanged (stored before this model, incl. an
   assert.throws(() => apply(g, { id: 'op50xxxx', at, type: 'group.update', patch: { currency: 'EUR', rates: { exold001: 0.2557, paold001: 0.2577 } } }, 'aaaaaa'), OpError);
   assert.deepEqual(g, legacy);
   // New settings work on it, and the leftover can be settled exactly, also in EUR.
-  apply(g, { id: 'op51xxxx', at, type: 'group.update', patch: { displayCurrency: 'EUR', payCurrency: 'EUR' } }, 'aaaaaa');
+  apply(g, { id: 'op51xxxx', at, type: 'group.update', patch: { payCurrency: 'EUR' } }, 'aaaaaa');
   const [t] = transfers(g);
   // rate: PEN per EUR (group currency per unit of the paid currency); shown amount: 30 céntimos → 0,08 €.
   apply(g, { id: 'op52xxxx', at, type: 'payment.add', input: { id: 'pa52xxxx', from: t.from, to: t.to, amount: convertShown(t.amount, 0.2557), currency: 'EUR', rate: 3.911, base: t.amount, date: '2026-12-06' } }, 'aaaaaa');

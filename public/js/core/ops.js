@@ -135,18 +135,17 @@ export function apply(g, op, actor, strict = false) {
       if ('photo' in p) next.photo = photo(p.photo);
       if ('simplify' in p) next.simplify = !!p.simplify;
       // The group currency is what every entry is booked in. With entries it changes only by 'group.currency'.
-      // Balances can be shown in another currency, and payments default to one.
+      // Payments can default to another currency.
       if ('currency' in p && p.currency !== g.currency) {
         need(KNOWN_CURRENCIES.includes(p.currency), 'currency');
         need(g.expenses.length === 0, 'currency locked');
         next.currency = p.currency;
       }
       const other = (v) => need(v === null || KNOWN_CURRENCIES.includes(v), 'currency') && v;
-      if ('displayCurrency' in p) next.displayCurrency = other(p.displayCurrency);
       if ('payCurrency' in p) next.payCurrency = other(p.payCurrency);
       Object.assign(g, next);
       // The group currency itself is stored as "none": the default.
-      for (const k of ['displayCurrency', 'payCurrency']) if (g[k] === g.currency) g[k] = null;
+      if (g.payCurrency === g.currency) g.payCurrency = null;
       return;
     }
     case 'group.currency': {
@@ -163,7 +162,7 @@ export function apply(g, op, actor, strict = false) {
       }
       g.expenses = expenses;
       g.currency = op.to;
-      for (const k of ['displayCurrency', 'payCurrency']) if (g[k] === g.currency) g[k] = null;
+      if (g.payCurrency === g.currency) g.payCurrency = null;
       log(g, op, actor, 'currency', null, { from: op.from, to: op.to });
       return;
     }

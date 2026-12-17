@@ -37,18 +37,14 @@ export async function getRate(from, to, date = new Date().toLocaleDateString('sv
   return Number((eur[to] / eur[from]).toPrecision(6));
 }
 
-// ---- today's rate, synchronously (for showing balances in another currency) ----
+// ---- today's rate, synchronously (to suggest the open amount in another currency) ----
 
 let fetchedAt = 0;
-/** Fetches today's table at most every 10 minutes; announces a new one with the `sf-rates` event. */
+/** Fetches today's table at most every 10 minutes. */
 function refreshToday() {
   if (Date.now() - fetchedAt < 600_000) return;
   fetchedAt = Date.now();
-  const date = new Date().toLocaleDateString('sv-SE');
-  const had = memory.has(date);
-  table(date).then(() => {
-    if (!had && memory.has(date)) dispatchEvent(new Event('sf-rates'));
-  });
+  table(new Date().toLocaleDateString('sv-SE'));
 }
 
 /**
