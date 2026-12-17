@@ -20,8 +20,9 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.05);
   /* iOS 27 blurs the page below the status bar further down than iOS 26: on an iPhone 12 (inset 47 pt) it covers a
      little more than the upper half of the group page's buttons (11 pt below the inset, 40 pt high): it ends about
-     33 pt below the inset. The highest buttons (.bar) start 8 pt below --safe-t, so 26 pt more puts them clear of it. The version cannot be told from a web page, so every device with a top inset (iPhone,
-     iPad as an app) gets it; every bar, header and button sits below --safe-t. Without a top inset (desktop): 0. */
+     33 pt below the inset. The highest buttons (.bar) start 8 pt below --safe-t, so 26 pt more puts them clear of it.
+     The version cannot be told from a web page, so every device with a top inset (iPhone, iPad as an app) gets it;
+     every bar, header and button sits below --safe-t. Without a top inset (desktop): 0. */
   --top-gap: clamp(0px, env(safe-area-inset-top, 0px) * 100, 26px);
   --safe-t: calc(env(safe-area-inset-top, 0px) + var(--top-gap));
   --safe-b: env(safe-area-inset-bottom, 0px);
