@@ -299,19 +299,28 @@ export default {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       }
     });
-    on('[data-share]', async () => {
-      let url;
+    // Loaded ahead, so a tap opens the share sheet right away (iOS allows it only directly on the tap).
+    store.invite(g.id).catch(() => {});
+    const share = async (url) => {
       try {
-        url = await store.invite(g.id);
-      } catch {
-        toast('Keine Verbindung', { error: true });
-        return;
+        if (navigator.share) return await navigator.share({ title: g.name, url });
+      } catch (err) {
+        if (err?.name === 'AbortError') return; // closed by the user
       }
-      if (navigator.share) {
-        navigator.share({ title: g.name, url }).catch(() => {});
-      } else {
+      try {
         await navigator.clipboard.writeText(url);
         toast('Link kopiert');
+      } catch {
+        toast('Teilen nicht möglich', { error: true });
+      }
+    };
+    on('[data-share]', async () => {
+      const ready = store.inviteLink(g.id);
+      if (ready) return share(ready);
+      try {
+        share(await store.invite(g.id));
+      } catch (err) {
+        toast(err.status ? err.message : 'Keine Verbindung', { error: true });
       }
     });
 

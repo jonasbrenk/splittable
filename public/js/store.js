@@ -146,6 +146,11 @@ async function signedOut() {
   order = [];
   await db.clear().catch(() => {});
   await caches.delete('photos').catch(() => {});
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('sf-invite-')) localStorage.removeItem(k);
+  } catch {
+    /* private mode */
+  }
   changed();
 }
 
@@ -252,8 +257,24 @@ export const store = {
     return server[id];
   },
 
+  /** The group's invite link (it does not change; kept on the device so sharing works at once and offline). */
   async invite(gid) {
-    return location.origin + (await api(`/groups/${gid}/invite`, { method: 'POST' })).path;
+    const cached = store.inviteLink(gid);
+    if (cached) return cached;
+    const url = location.origin + (await api(`/groups/${gid}/invite`, { method: 'POST' })).path;
+    try {
+      localStorage.setItem(`sf-invite-${gid}`, url);
+    } catch {
+      /* private mode */
+    }
+    return url;
+  },
+  inviteLink(gid) {
+    try {
+      return localStorage.getItem(`sf-invite-${gid}`);
+    } catch {
+      return null;
+    }
   },
   preview: (token) => api(`/join/${token}`),
 
