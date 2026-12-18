@@ -7,7 +7,8 @@
 //   open amount between the two; one in another currency than the new one that comes within 3 % (at least 0,50 €)
 //   of what the payer owed, the receiver was owed, or the open amount between the two, counts as exactly that
 //   (rates move a little in between). One in the new currency counts exactly what was paid.
-// - Who was at 0 before stays at 0, and who was removed from the group is always at 0.
+// - Who owed someone nothing before still owes them nothing; who was at 0 before stays at 0; nobody owes a removed
+//   member anything or is owed anything by one.
 import { buildExpense } from './expense.js';
 import { balances, transfers } from './balances.js';
 
@@ -80,32 +81,91 @@ export function rebase(g, to, rates) {
     out.push(n);
     if (!n.deleted) add(n);
   }
-  // Who was at 0 before (and whoever was removed from the group) is at 0 afterwards. A leftover from the rates goes
-  // to the other side of their last payment, or else of their last expense (another member's share).
+  // Who owed whom nothing before still owes nothing, and nobody owes a removed member or is owed by one: a leftover
+  // from the rates goes into their last payment, or else their last expense together.
+  const was = pairs(g.expenses);
+  const gone = new Set(g.members.filter((m) => m.archived).map((m) => m.id));
+  const ids = g.members.map((m) => m.id).sort();
+  const fixed = new Set();
+  for (const a of ids) {
+    for (const b of ids) {
+      if (a < b && (gone.has(a) || gone.has(b) || !was.get(key(a, b)))) fixed.add(key(a, b));
+    }
+  }
+  for (const k of fixed) settlePair(out, k, add, to);
+  // Who was at 0 before (and whoever was removed) is at 0 afterwards, without touching the pairs above.
   const before = balances(g);
-  const keep = new Set(g.members.filter((m) => m.archived || before[m.id] === 0).map((m) => m.id));
+  const keep = new Set(g.members.filter((m) => gone.has(m.id) || before[m.id] === 0).map((m) => m.id));
   for (let round = 0; round < 3; round++) {
     for (const id of [...keep].sort()) {
-      if (bal[id]) settleAt(out, id, bal, keep, add, to);
+      if (bal[id]) settleAt(out, id, bal, keep, fixed, add, to);
     }
   }
   return out;
 }
 
-/** Moves `id`'s leftover `bal[id]` to someone else through their last entry (preferring someone not kept at 0). */
-function settleAt(out, id, bal, keep, add, to) {
+const key = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+/** Per pair "a|b" (a < b): cents a owes b (negative: b owes a), from the live entries. */
+function pairs(entries) {
+  const m = new Map();
+  for (const e of entries) {
+    if (e.deleted) continue;
+    for (const [id, c] of Object.entries(e.shares)) {
+      if (id === e.paidBy) continue;
+      const k = key(id, e.paidBy);
+      m.set(k, (m.get(k) ?? 0) + (id < e.paidBy ? c : -c));
+    }
+  }
+  return m;
+}
+
+/** Brings what one of the pair owes the other to 0, changing only that pair. */
+function settlePair(out, k, add, to) {
+  const [a, b] = k.split('|');
+  let d = pairs(out).get(k) ?? 0; // a owes b
+  if (!d) return;
+  const [x, y] = d > 0 ? [a, b] : [b, a]; // x owes y
+  d = Math.abs(d);
+  for (let i = out.length - 1; i >= 0; i--) {
+    const e = out[i];
+    if (e.deleted) continue;
+    let n = null;
+    if (e.type === 'payment') {
+      const recv = recvOf(e);
+      if (e.paidBy === x && recv === y) n = payment(e, e.base + d, to);
+      else if (e.paidBy === y && recv === x && e.base - d >= 0) n = payment(e, e.base - d, to);
+    } else if (e.paidBy === y && (e.shares[x] ?? 0) >= d && y in e.shares) {
+      n = { ...e, shares: { ...e.shares, [x]: e.shares[x] - d, [y]: e.shares[y] + d } };
+    } else if (e.paidBy === x && (e.shares[x] ?? 0) >= d && y in e.shares) {
+      n = { ...e, shares: { ...e.shares, [x]: e.shares[x] - d, [y]: e.shares[y] + d } };
+    }
+    if (n) {
+      add(e, -1);
+      out[i] = n;
+      add(n);
+      return;
+    }
+  }
+}
+
+/** Moves `id`'s leftover `bal[id]` to someone else through their last entry, leaving the fixed pairs as they are. */
+function settleAt(out, id, bal, keep, fixed, add, to) {
   const r = bal[id]; // > 0: is owed r
   const live = out.map((e, i) => [e, i]).filter(([e]) => !e.deleted).reverse();
+  const free = (...ps) => ps.every(([p, q]) => p === q || !fixed.has(key(p, q)));
   const options = [];
   for (const [e, i] of live) {
     if (e.type === 'payment') {
       const recv = recvOf(e);
       if (e.paidBy !== id && recv !== id) continue;
       const base = e.paidBy === id ? e.base - r : e.base + r;
-      if (base >= 0) options.push({ i, other: e.paidBy === id ? recv : e.paidBy, make: () => payment(e, base, to) });
+      if (base >= 0 && free([e.paidBy, recv])) options.push({ i, other: e.paidBy === id ? recv : e.paidBy, make: () => payment(e, base, to) });
     } else if (id in e.shares) {
       // r > 0: their share grows by r, another's shrinks by r (and the other way round)
-      const others = Object.entries(e.shares).filter(([o, c]) => o !== id && c - r >= 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const others = Object.entries(e.shares)
+        .filter(([o, c]) => o !== id && c - r >= 0 && free([id, e.paidBy], [o, e.paidBy]))
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       if (others.length && e.shares[id] + r >= 0) {
         const [o, c] = others[0];
         options.push({ i, other: o, make: () => ({ ...e, shares: { ...e.shares, [id]: e.shares[id] + r, [o]: c - r } }) });

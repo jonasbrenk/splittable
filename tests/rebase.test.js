@@ -228,3 +228,32 @@ test('a small payment that cleared a leftover is never erased', () => {
   change(g, 'PEN', { '2026-12-01': { EUR: 4 }, '2026-12-02': { EUR: 5 } });
   assert.ok(g.expenses.every((e) => e.base > 0));
 });
+
+test('nobody owes a removed member, nor the other way round, also person by person', () => {
+  const g = group('PEN', [A, B, C]);
+  expense(g, { amount: 3000, date: '2026-12-01', paidBy: C, values: { [A]: 1, [B]: 1, [C]: 1 } }); // A, B owe C 10 each
+  payment(g, { from: A, to: C, amount: 1000, date: '2026-12-02' });
+  payment(g, { from: B, to: C, amount: 1000, date: '2026-12-02' });
+  // as on the live group: C at 0 in total, but A owes C 0.20 and C owes B 0.20
+  g.expenses[1].base = g.expenses[1].shares[C] = 980;
+  g.expenses[2].base = g.expenses[2].shares[C] = 1020;
+  apply(g, { id: id('op'), at, type: 'member.update', memberId: C, patch: { archived: true } }, A);
+  g.simplify = false;
+  change(g, 'EUR', toEur);
+  assert.deepEqual(transfers(g), []);
+});
+
+test('who owed someone nothing still owes them nothing', () => {
+  const g = group('PEN', [A, B, C]);
+  g.simplify = false;
+  expense(g, { amount: 900, date: '2026-12-01', values: { [A]: 1, [B]: 1, [C]: 1 } }); // B, C owe A 3
+  expense(g, { amount: 600, currency: 'EUR', rate: 4, date: '2026-12-01', paidBy: B, values: { [A]: 1, [B]: 1, [C]: 1 } });
+  payment(g, { from: C, to: A, amount: 300, date: '2026-12-02' }); // C settles with A
+  payment(g, { from: A, to: B, amount: 500, date: '2026-12-02' }); // A pays B 5 (owed 8, minus 3)
+  assert.ok(!transfers(g).some((t) => (t.from === C && t.to === A) || (t.from === A && t.to === B)));
+  for (const [to, r] of [['EUR', toEur], ['PEN', { '2026-12-01': { EUR: 4 }, '2026-12-02': { EUR: 5 } }]]) {
+    change(g, to, r);
+    assert.ok(!transfers(g).some((t) => (t.from === C && t.to === A) || (t.from === A && t.to === B)), to);
+    assert.ok(transfers(g).some((t) => t.from === C && t.to === B), to);
+  }
+});
