@@ -3,7 +3,7 @@ import { toast } from './toast.js';
 
 export async function shareLink({ title, text, url }) {
   try {
-    if (navigator.share) return await navigator.share({ title, text, url });
+    if (navigator.share) return await navigator.share({ title, url, ...(text ? { text } : {}) });
   } catch (err) {
     if (err?.name === 'AbortError') return; // closed by the user
   }

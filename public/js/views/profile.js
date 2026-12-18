@@ -81,7 +81,7 @@ export default {
     });
     on('[data-password]', passwordSheet);
     on('[data-install]', openInstall);
-    on('[data-share-app]', () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin }));
+    on('[data-share-app]', () => shareLink({ title: 'Splittable', url: location.origin }));
     on('[data-update]', async (e) => {
       const btn = e.currentTarget;
       const title = btn.querySelector('.row-title');

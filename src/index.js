@@ -49,6 +49,31 @@ async function requireUser(request, env) {
   return s;
 }
 
+/**
+ * The pages people share (the app, an invite link): link previews (iOS share sheet, messengers) get absolute image
+ * URLs, and an invite link the group's name.
+ */
+async function page(request, env, url) {
+  const res = await env.ASSETS.fetch(request);
+  if (typeof HTMLRewriter === 'undefined' || !(res.headers.get('content-type') ?? '').includes('text/html')) return res;
+  try {
+    let title = null;
+    const m = url.pathname.match(/^\/einladung\/([a-z0-9]{6,32})\.([A-Za-z0-9_-]{10,40})$/);
+    if (m) title = (await group(env, m[1]).preview(m[2], null).catch(() => null))?.name ?? null;
+    const set = (value) => ({ element: (e) => value && e.setAttribute('content', value) });
+    return new HTMLRewriter()
+      .on('meta[property="og:image"]', set(new URL('/icons/icon-512.png', url.origin).href))
+      .on('meta[property="og:url"]', set(url.href))
+      .on('meta[property="og:title"]', set(title))
+      .on('meta[property="og:description"]', set(title && 'Einladung zur Gruppe auf Splittable'))
+      .on('link[rel="apple-touch-icon"]', { element: (e) => e.setAttribute('href', new URL('/icons/apple-touch-icon.png', url.origin).href) })
+      .transform(res);
+  } catch (err) {
+    console.error(err);
+    return res; // the page as it is, without the extras
+  }
+}
+
 /** The API. Returns a Response or throws HttpError. */
 async function api(request, env, ctx, path) {
   const method = request.method;
@@ -247,6 +272,7 @@ async function api(request, env, ctx, path) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === '/' || url.pathname.startsWith('/einladung/')) return page(request, env, url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       return await api(request, env, ctx, url.pathname);
