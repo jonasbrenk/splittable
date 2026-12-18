@@ -202,3 +202,20 @@ test('a removed member never shows a debt, however far the rates moved', () => {
   change(g, 'PEN', { '2026-12-01': { EUR: 4 }, '2026-12-20': { EUR: 5 } });
   assert.deepEqual(balances(g), { [A]: 0, [B]: 0, [C]: 0 });
 });
+
+test('a group that never changed: PEN → EUR → PEN gives back exactly the original debts', () => {
+  const pen = tripRates('PEN');
+  const g = group('PEN', [A, B, C]);
+  const all = { [A]: 1, [B]: 1, [C]: 1 };
+  expense(g, { amount: 13100, date: '2026-11-22', values: all });
+  expense(g, { amount: 1100, currency: 'EUR', rate: pen['2026-11-23'].EUR, date: '2026-11-23', paidBy: C, values: all });
+  expense(g, { amount: 21000, currency: 'BOB', rate: pen['2026-11-24'].BOB, date: '2026-11-24', paidBy: B, values: { [A]: 1, [C]: 1 } });
+  payment(g, { from: B, to: A, amount: 1000, date: '2026-11-24' }); // part payment in PEN
+  payment(g, { from: A, to: C, amount: 500, currency: 'EUR', rate: pen['2026-11-25'].EUR, date: '2026-11-25' }); // part payment in EUR
+  const before = balances(g);
+  const bases = g.expenses.map((e) => e.base);
+  change(g, 'EUR', tripRates('EUR'));
+  change(g, 'PEN', pen);
+  assert.deepEqual(balances(g), before);
+  assert.deepEqual(g.expenses.map((e) => e.base), bases);
+});

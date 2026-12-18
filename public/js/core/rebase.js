@@ -4,8 +4,9 @@
 // never on what the group was booked in before: changing back and forth always gives exactly the same amounts.
 // - Every expense and payment counts at the rate of its own date.
 // - A payment that settled a debt still settles it: one made with "alles ausgeglichen" (`full`) pays exactly the
-//   open amount between the two; any other that comes within 3 % (at least 0,50 €) of what the payer owed, the
-//   receiver was owed, or the open amount between the two, counts as exactly that (rates move a little in between).
+//   open amount between the two; one in another currency than the new one that comes within 3 % (at least 0,50 €)
+//   of what the payer owed, the receiver was owed, or the open amount between the two, counts as exactly that
+//   (rates move a little in between). One in the new currency counts exactly what was paid.
 // - Who was at 0 before stays at 0, and who was removed from the group is always at 0.
 import { buildExpense } from './expense.js';
 import { balances, transfers } from './balances.js';
@@ -66,7 +67,8 @@ export function rebase(g, to, rates) {
         const recv = recvOf(e);
         const open = transfers({ ...g, expenses: out }).find((t) => t.from === e.paidBy && t.to === recv)?.amount;
         if (e.full && open) base = open;
-        else {
+        else if (e.currency !== to) {
+          // Paid in another currency: rates moved between the debt and the payment.
           const near = Math.max(Math.round(base * NEAR), Math.round(NEAR_EUR * rateOf(rates, e.date, 'EUR', to)));
           const settled = [open, -bal[e.paidBy], bal[recv]].filter((c) => c !== undefined && c >= 0);
           const best = settled.sort((a, b) => Math.abs(a - base) - Math.abs(b - base))[0];
