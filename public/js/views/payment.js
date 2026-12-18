@@ -91,9 +91,10 @@ export default {
     const foreign = () => d.currency !== g.currency;
     // In another currency: "≈ amount in group currency" (the server puts in the exact rate of the day).
     const fxText = () => {
+      if (!foreign()) return '';
       const exact = settles();
       if (exact) return `= ${formatMoney(exact, g.currency)} · alles ausgeglichen`;
-      if (!d.rate) return 'Kurs des Tages folgt';
+      if (!d.rate) return '';
       const a = parseAmount(d.text);
       return `≈ ${a ? formatMoney(Math.round(a * d.rate), g.currency) : `– ${g.currency}`}`;
     };
@@ -111,7 +112,7 @@ export default {
           <button class="cur-chip" data-cur aria-label="Währung">${d.currency}</button>
           <input class="amount-input" inputmode="decimal" placeholder="0,00" value="${d.text}" aria-label="Betrag" autocomplete="off">
         </div>
-        <p class="fx-line" ${foreign() ? '' : 'hidden'}><span>${fxText()}</span></p>
+        <p class="fx-line" ${fxText() ? '' : 'hidden'}><span>${fxText()}</span></p>
         <div class="meta-row center">
           <label class="chip soft date-chip">${icon('calendar')}<span>${d.date === today() ? 'Heute' : dayLabel(d.date) === 'Gestern' ? 'Gestern' : shortDate(d.date)}</span>
             <input type="date" value="${d.date}" max="${today()}" aria-label="Datum">
@@ -123,7 +124,9 @@ export default {
         d.text = e.target.value;
         d.auto = false;
         save.disabled = !valid();
-        pay.querySelector('.fx-line span').textContent = fxText();
+        const fx = pay.querySelector('.fx-line');
+        fx.querySelector('span').textContent = fxText();
+        fx.hidden = !fxText();
       });
       pay.querySelector('[data-cur]').addEventListener('click', async () => {
         const c = await pickCurrency(d.currency, g.currency);

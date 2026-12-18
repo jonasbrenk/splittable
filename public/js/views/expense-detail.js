@@ -42,11 +42,11 @@ export default {
           <h1>${isPay ? html`${name(e.paidBy)} ${icon('arrow', 'inline')} ${name(to)}` : e.title}</h1>
           <div class="detail-amt">${formatMoney(e.amount, e.currency)}</div>
           ${e.pending
-            ? html`<div class="sub">vorgemerkt · Kurs des Tages folgt</div>`
+            ? html`<div class="sub">Vorgemerkt</div>`
             : e.currency !== g.currency
             ? html`<div class="sub">≈ ${formatMoney(e.base, g.currency)}</div>`
             : e.base !== e.amount // a settlement kept exact when the group currency was changed (rebase.js)
-              ? html`<div class="sub">zählt als ${formatMoney(e.base, g.currency)} · Ausgleich</div>`
+              ? html`<div class="sub">zählt als ${formatMoney(e.base, g.currency)}</div>`
               : ''}
           <div class="sub">${dayLabel(e.date)}${isPay ? ' · Zahlung' : ` · ${category(e.category).name}`}</div>
           ${fx?.involved && fx.net !== 0

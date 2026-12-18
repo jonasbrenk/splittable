@@ -61,7 +61,7 @@ function days(entries, withGroup) {
             ${avatar(store.member(g, l.by), 'sm')}
             <span class="row-main">
               <span class="log-text"><b>${memberName(g, l.by, me)}</b> ${l.by === me ? 'hast' : 'hat'} die Gruppenwährung von ${l.from} auf ${l.to} umgestellt</span>
-              <span class="sub">${withGroup ? html`${g.name} · ` : ''}${new Date(l.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · jede Ausgabe zum Kurs ihres Tages</span>
+              <span class="sub">${withGroup ? html`${g.name} · ` : ''}${new Date(l.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</span>
             </span>
           </a>
         </li>`;

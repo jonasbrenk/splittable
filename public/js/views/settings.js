@@ -64,16 +64,16 @@ function currencySheet(g, to) {
   const me = store.me(g.id);
   const signed = (c, cur) => (c === 0 ? 'ausgeglichen' : `${c > 0 ? '+' : '−'}${formatMoney(Math.abs(c), cur)}`);
   return openSheet({
-    title: `Gruppenwährung ${to}`,
+    title: `Auf ${to} umstellen?`,
     cancel: true,
     body: html`
-      <p class="sheet-text">Jede Ausgabe wird zum Kurs ihres eigenen Tages umgerechnet, als wäre die Gruppe von Anfang an in ${to} gewesen. Danach bleiben die Beträge fest. Was beglichen ist, bleibt beglichen.</p>
+      <p class="sheet-text">Jede Ausgabe wird zum Kurs ihres Tages umgerechnet. Ausgeglichenes bleibt ausgeglichen.</p>
       <div data-preview><div class="spinner"></div></div>`,
     async mount(node, close) {
       const box = node.querySelector('[data-preview]');
       const rates = await ratesFor(ratesNeeded(g, to), to);
       if (!rates) {
-        box.replaceWith(el(html`<p class="sheet-text bad-text">Kurse gerade nicht verfügbar. Mit Internet nochmal versuchen.</p>`));
+        box.replaceWith(el(html`<p class="sheet-text bad-text">Wechselkurse gerade nicht verfügbar. Bitte später erneut versuchen.</p>`));
         return;
       }
       const before = balances(g);
@@ -87,14 +87,13 @@ function currencySheet(g, to) {
             <span class="row-end">${owed(after[m.id] ?? 0, to, m.id === me)}</span>
           </li>`)}
         </ul>
-        <p class="sheet-text fx-hint">Gilt für alle in der Gruppe und erscheint im Verlauf.</p>
-        <div class="confirm-actions"><button class="btn primary" data-ok>Auf ${to} umstellen</button></div>
+        <div class="confirm-actions"><button class="btn primary" data-ok>Umstellen</button></div>
       </div>`));
       node.querySelector('[data-ok]').addEventListener('click', () => {
         if (store.group(g.id)?.currency !== g.currency) return close(); // changed meanwhile
         store.changeCurrency(g.id, to, rates);
         close();
-        toast(`Gruppenwährung jetzt ${to}`);
+        toast(`Gruppenwährung: ${to}`);
       });
     },
   });
@@ -154,12 +153,12 @@ export default {
         <ul class="list card">
           <li>
             <button class="row" data-currency>
-              <span class="row-main"><span class="row-title">Gruppenwährung</span><span class="sub">Alles wird darin verrechnet</span></span><span class="row-end sub">${g.currency}</span>${icon('chevron', 'row-chevron')}
+              <span class="row-main row-title">Gruppenwährung</span><span class="row-end sub">${g.currency}</span>${icon('chevron', 'row-chevron')}
             </button>
           </li>
           <li>
             <button class="row" data-pay-currency>
-              <span class="row-main"><span class="row-title">Zahlungen in</span><span class="sub">Vorauswahl für Zahlungen</span></span><span class="row-end sub">${payIn}</span>${icon('chevron', 'row-chevron')}
+              <span class="row-main row-title">Standard für Zahlungen</span><span class="row-end sub">${payIn}</span>${icon('chevron', 'row-chevron')}
             </button>
           </li>
         </ul>
