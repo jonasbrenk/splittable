@@ -299,7 +299,16 @@ export const store = {
   },
 
   updateGroup: (gid, patch) => queue(gid, { id: uid(), type: 'group.update', patch }),
-  addMember: (gid, name) => queue(gid, { id: uid(), type: 'member.add', member: { id: uid(), name } }),
+  addMember(gid, name) {
+    const id = uid();
+    queue(gid, { id: uid(), type: 'member.add', member: { id, name } });
+    return id;
+  },
+  /** Waits until what is queued for the group reached the server; throws when it could not (offline). */
+  async sent(gid) {
+    for (let i = 0; i < 3 && outbox.some((o) => o.gid === gid); i++) await sync();
+    if (outbox.some((o) => o.gid === gid)) throw new Error('offline');
+  },
   updateMember: (gid, memberId, patch) => queue(gid, { id: uid(), type: 'member.update', memberId, patch }),
 
   /** New group currency for a group with entries; `rates` from ratesFor() in core/rates.js (the server puts in its own). */

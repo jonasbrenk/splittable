@@ -25,6 +25,56 @@ export function swatches(selected) {
   </div>`;
 }
 
+/**
+ * Adding a person (or inviting one already in the group, `m`): with an e-mail they get an invitation in their app
+ * (or once they register with it) and take this place; their account's name replaces the one typed here.
+ */
+function addSheet(g, m = null) {
+  return openSheet({
+    title: m ? `${m.name} einladen` : 'Person hinzufügen',
+    cancel: true,
+    focus: 'input',
+    body: html`<form class="prompt stack" novalidate>
+      ${m ? '' : html`<input class="field" name="name" placeholder="Name" autocomplete="off" enterkeyhint="next" maxlength="40">`}
+      <input class="field" name="email" type="email" inputmode="email" placeholder="${m ? 'E-Mail' : 'E-Mail (optional)'}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+      <p class="form-error" hidden></p>
+      <button class="btn primary block" type="submit">${m ? 'Einladung senden' : 'Hinzufügen'}</button>
+    </form>`,
+    mount(node, close) {
+      const form = node.querySelector('form');
+      const error = form.querySelector('.form-error');
+      const send = form.querySelector('[type=submit]');
+      const fail = (text) => {
+        error.textContent = text;
+        error.hidden = false;
+        send.disabled = false;
+      };
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = m ? m.name : form.elements.namedItem('name').value.trim().replace(/\s+/g, ' ');
+        const email = form.elements.namedItem('email').value.trim();
+        if (!name) return fail('Name fehlt');
+        if ((email || m) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('E-Mail prüfen');
+        send.disabled = true;
+        const id = m ? m.id : store.addMember(g.id, name);
+        if (!email) return close();
+        try {
+          await store.sent(g.id); // the place must be on the server before it can be offered
+          await store.inviteByEmail(g.id, email, id);
+          close();
+          toast('Einladung verschickt');
+        } catch (err) {
+          if (!m) {
+            // Added all the same; the invitation can be sent from the person later.
+            close();
+            toast(err.status ? err.message : 'Hinzugefügt. Einladung ohne Verbindung nicht möglich', { error: true });
+          } else fail(err.status ? err.message : 'Keine Verbindung');
+        }
+      });
+    },
+  });
+}
+
 function memberSheet(g, m) {
   const me = store.me(g.id);
   const bal = balances(g)[m.id] ?? 0;
@@ -36,7 +86,8 @@ function memberSheet(g, m) {
           ? html`<li><button class="row" data-act="profile">${icon('pencil')}<span class="row-main row-title">Name im Profil ändern</span>${icon('chevron', 'row-chevron')}</button></li>`
           : m.claimed
             ? ''
-            : html`<li><button class="row" data-act="rename">${icon('pencil')}<span class="row-main row-title">Umbenennen</span></button></li>`}
+            : html`<li><button class="row" data-act="rename">${icon('pencil')}<span class="row-main row-title">Umbenennen</span></button></li>
+                ${m.archived ? '' : html`<li><button class="row" data-act="invite">${icon('userPlus')}<span class="row-main row-title">Per E-Mail einladen</span></button></li>`}`}
         ${m.archived
           ? html`<li><button class="row" data-act="restore">${icon('userPlus')}<span class="row-main row-title">Wiederherstellen</span></button></li>`
           : html`<li><button class="row danger-text" data-act="archive" ${bal !== 0 || m.id === me ? 'disabled' : ''}>
@@ -49,6 +100,7 @@ function memberSheet(g, m) {
           const act = b.dataset.act;
           close();
           if (act === 'profile') navigate('/profil');
+          if (act === 'invite') addSheet(g, m);
           if (act === 'rename') {
             const name = await promptText({ title: 'Name', value: m.name });
             if (name) store.updateMember(g.id, m.id, { name });
@@ -181,18 +233,13 @@ export default {
               </li>`,
           )}
           <li><button class="row accent-text" data-add>${icon('userPlus')}<span class="row-main row-title">Person hinzufügen</span></button></li>
+          <li><button class="row accent-text" data-share>${icon('share')}<span class="row-main row-title">Einladungslink teilen</span></button></li>
         </ul>
 
         <ul class="list card">
           <li><a class="row" href="/g/${g.id}/statistik">${icon('chart')}<span class="row-main row-title">Statistik</span>${icon('chevron', 'row-chevron')}</a></li>
           <li><a class="row" href="/g/${g.id}/verlauf">${icon('clock')}<span class="row-main row-title">Verlauf</span>${icon('chevron', 'row-chevron')}</a></li>
           <li><button class="row" data-export>${icon('download')}<span class="row-main row-title">Als CSV exportieren</span></button></li>
-        </ul>
-
-        <h3 class="section-head">Einladen</h3>
-        <ul class="list card">
-          <li><button class="row accent-text" data-invite-email>${icon('userPlus')}<span class="row-main"><span class="row-title">Per E-Mail einladen</span><span class="sub">Kommt in der App als Anfrage an</span></span></button></li>
-          <li><button class="row accent-text" data-share>${icon('share')}<span class="row-main row-title">Link teilen</span></button></li>
         </ul>
 
         <ul class="list card">
@@ -228,10 +275,7 @@ export default {
       const c = await pickCurrency(g.payCurrency || g.currency, g.currency);
       if (c && c !== (g.payCurrency || g.currency)) store.updateGroup(g.id, { payCurrency: c === g.currency ? null : c });
     });
-    on('[data-add]', async () => {
-      const name = await promptText({ title: 'Person hinzufügen', placeholder: 'Name', done: 'Hinzufügen' });
-      if (name) store.addMember(g.id, name);
-    });
+    on('[data-add]', () => addSheet(g));
     on('[data-delete]', async () => {
       if (!(await confirmDelete(g))) return;
       try {
@@ -254,51 +298,6 @@ export default {
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       }
-    });
-    // Invitation by e-mail: arrives in their app (or waits until they register with that address).
-    on('[data-invite-email]', () => {
-      const free = store.group(g.id).members.filter((m) => !m.archived && !m.claimed && m.id !== store.me(g.id));
-      openSheet({
-        title: 'Per E-Mail einladen',
-        cancel: true,
-        focus: 'input',
-        body: html`<form class="prompt stack" novalidate>
-          <input class="field" name="email" type="email" inputmode="email" placeholder="E-Mail" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
-          ${free.length
-            ? html`<label class="select-row"><span>In der Gruppe</span>
-                <select name="member">
-                  <option value="">Neue Person</option>
-                  ${free.map((m) => html`<option value="${m.id}">${m.name}</option>`)}
-                </select>${icon('chevron', 'row-chevron')}</label>`
-            : ''}
-          <p class="form-error" hidden></p>
-          <button class="btn primary block" type="submit">Einladung senden</button>
-        </form>`,
-        mount(node, close) {
-          const form = node.querySelector('form');
-          const error = form.querySelector('.form-error');
-          const send = form.querySelector('[type=submit]');
-          form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const email = form.elements.namedItem('email').value.trim();
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-              error.textContent = 'E-Mail prüfen';
-              error.hidden = false;
-              return;
-            }
-            send.disabled = true;
-            try {
-              await store.inviteByEmail(g.id, email, form.elements.namedItem('member')?.value || null);
-              close();
-              toast('Einladung verschickt');
-            } catch (err) {
-              error.textContent = err.status ? err.message : 'Keine Verbindung';
-              error.hidden = false;
-              send.disabled = false;
-            }
-          });
-        },
-      });
     });
     on('[data-share]', async () => {
       let url;
