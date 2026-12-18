@@ -5,7 +5,7 @@ import { avatar, catTile, dayLabel, shortDate, shortName } from '../ui/bits.js';
 import { formatMoney, formatAmount, parseAmount, currencySymbol } from '../core/money.js';
 import { checkSplit, splitShares } from '../core/split.js';
 import { suggestCategory, category } from '../core/categories.js';
-import { getRate } from '../core/rates.js';
+import { getRate, latestRate } from '../core/rates.js';
 import { today } from '../core/expense.js';
 import { store } from '../store.js';
 import { back } from '../router.js';
@@ -34,8 +34,10 @@ function initialDraft(g, e) {
   const all = Object.fromEntries(active.map((m) => [m.id, 1]));
   const values = { equal: { ...all }, exact: {}, percent: {}, shares: { ...all } };
   if (!e) {
+    // New expenses start in the group's default currency for expenses (e.g. the local one on a trip).
+    const currency = g.payCurrency || g.currency;
     return {
-      title: '', category: null, categoryTouched: false, amountText: '', currency: g.currency, rate: 1,
+      title: '', category: null, categoryTouched: false, amountText: '', currency, rate: latestRate(currency, g.currency),
       date: today(), paidBy: me ?? active[0].id, mode: 'equal', values, note: '', photo: null,
     };
   }
@@ -376,5 +378,16 @@ export default {
     root.querySelector('[data-back]').addEventListener('click', () => sessionStorage.removeItem(key), { capture: true });
 
     renderForm();
+    // The rate of the day for the "≈" line (only to show).
+    if (d.currency !== g.currency) {
+      getRate(d.currency, g.currency, d.date)
+        .catch(() => null)
+        .then((r) => {
+          if (r && d.currency !== g.currency) {
+            d.rate = r;
+            refreshState();
+          }
+        });
+    }
   },
 };

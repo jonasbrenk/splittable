@@ -50,26 +50,9 @@ export default {
       text: '',
       auto: !!query.get('betrag'), // the amount is our suggestion (the open amount) until edited
       date: today(),
-      currency: g.payCurrency || g.currency,
+      currency: g.currency, // settling: in the group currency unless changed here
       rate: 1,
     };
-    // Another default currency: the rate may still be loading (then the amount follows once it is there). With no rate
-    // at all (first time offline), the group currency, so the amount is right.
-    if (d.currency !== g.currency) {
-      d.rate = latestRate(d.currency, g.currency);
-      getRate(d.currency, g.currency, d.date)
-        .catch(() => null)
-        .then((r) => {
-          if (d.currency === g.currency) return;
-          if (r) d.rate = r;
-          if (!d.rate) {
-            d.currency = g.currency;
-            d.rate = 1;
-          }
-          suggest();
-          render();
-        });
-    }
     const suggest = () => {
       if (!d.auto) return;
       const c = openIn(d.currency, open(d.from, d.to));

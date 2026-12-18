@@ -158,7 +158,7 @@ export default {
           </li>
           <li>
             <button class="row" data-pay-currency>
-              <span class="row-main row-title">Standard für Zahlungen</span><span class="row-end sub">${payIn}</span>${icon('chevron', 'row-chevron')}
+              <span class="row-main row-title">Standard für Ausgaben</span><span class="row-end sub">${payIn}</span>${icon('chevron', 'row-chevron')}
             </button>
           </li>
         </ul>
