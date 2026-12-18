@@ -68,14 +68,23 @@ function sync() {
 }
 
 async function flush() {
-  while (outbox.length) {
-    const first = outbox[0];
+  // A group the server cannot take right now (5xx) waits for the next sync; the other groups go on.
+  const later = new Set();
+  const failed = (err, gid) => {
+    if (!(err instanceof ApiError) || err.status === 401) throw err; // offline or signed out: stop
+    if (err.status < 500) return false;
+    later.add(gid);
+    return true;
+  };
+  for (;;) {
+    const first = outbox.find((o) => !later.has(o.gid));
+    if (!first) return;
     if (first.kind === 'create') {
       try {
         const r = await api('/groups', { method: 'POST', body: { group: first.group, meId: first.meId } });
         server[first.gid] = r.group;
       } catch (err) {
-        if (!(err instanceof ApiError) || err.status >= 500 || err.status === 401) throw err;
+        if (failed(err, first.gid)) continue;
         // Rejected for good: drop the local group.
         delete server[first.gid];
         order = order.filter((id) => id !== first.gid);
@@ -83,20 +92,22 @@ async function flush() {
         changed();
         continue;
       }
-      outbox.shift();
+      outbox = outbox.filter((o) => o !== first);
       changed();
       continue;
     }
+    // The group's ops in order, up to its next non-op.
     const batch = [];
     for (const o of outbox) {
-      if (o.kind !== 'op' || o.gid !== first.gid) break;
+      if (o.gid !== first.gid) continue;
+      if (o.kind !== 'op') break;
       batch.push(o);
     }
     try {
       const r = await api(`/groups/${first.gid}/ops`, { method: 'POST', body: { ops: batch.map((o) => o.op) } });
       server[first.gid] = r.group;
     } catch (err) {
-      if (!(err instanceof ApiError) || err.status >= 500 || err.status === 401) throw err;
+      if (failed(err, first.gid)) continue;
     }
     const sent = new Set(batch.map((o) => o.id));
     outbox = outbox.filter((o) => !sent.has(o.id));

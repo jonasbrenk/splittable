@@ -1,7 +1,7 @@
 // Worker entry: JSON API under /api/*. Everything else is served from static assets.
 import { Accounts } from './accounts.js';
 import { Group } from './group.js';
-import { rates, ratesInto, fillRates } from './rates.js';
+import { rates, ratesInto, fillRates, retarget } from './rates.js';
 import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
 
