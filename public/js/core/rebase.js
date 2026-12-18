@@ -70,7 +70,7 @@ export function rebase(g, to, rates) {
         else if (e.currency !== to) {
           // Paid in another currency: rates moved between the debt and the payment.
           const near = Math.max(Math.round(base * NEAR), Math.round(NEAR_EUR * rateOf(rates, e.date, 'EUR', to)));
-          const settled = [open, -bal[e.paidBy], bal[recv]].filter((c) => c !== undefined && c >= 0);
+          const settled = [open, -bal[e.paidBy], bal[recv]].filter((c) => c > 0); // never to 0: a payment was made
           const best = settled.sort((a, b) => Math.abs(a - base) - Math.abs(b - base))[0];
           if (best !== undefined && Math.abs(best - base) <= near) base = best;
         }

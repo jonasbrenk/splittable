@@ -219,3 +219,12 @@ test('a group that never changed: PEN → EUR → PEN gives back exactly the ori
   assert.deepEqual(balances(g), before);
   assert.deepEqual(g.expenses.map((e) => e.base), bases);
 });
+
+test('a small payment that cleared a leftover is never erased', () => {
+  const g = group('EUR', [A, B]);
+  expense(g, { amount: 2000, date: '2026-12-01' }); // B owes 10 €
+  payment(g, { amount: 3990, currency: 'PEN', rate: 0.25, date: '2026-12-01', base: 998 }); // 9.98 €
+  payment(g, { amount: 2, date: '2026-12-02' }); // the last 2 ct
+  change(g, 'PEN', { '2026-12-01': { EUR: 4 }, '2026-12-02': { EUR: 5 } });
+  assert.ok(g.expenses.every((e) => e.base > 0));
+});
