@@ -11,6 +11,7 @@ import { pickPhoto } from '../ui/photo.js';
 import { toast } from '../ui/toast.js';
 import { notFound } from './group.js';
 import { navigate } from '../router.js';
+import { shareLink } from '../ui/share.js';
 import { groupCsv } from '../core/csv.js';
 import { rebase, ratesNeeded } from '../core/rebase.js';
 import { ratesFor } from '../core/rates.js';
@@ -301,19 +302,7 @@ export default {
     });
     // Loaded ahead, so a tap opens the share sheet right away (iOS allows it only directly on the tap).
     store.invite(g.id).catch(() => {});
-    const share = async (url) => {
-      try {
-        if (navigator.share) return await navigator.share({ title: g.name, url });
-      } catch (err) {
-        if (err?.name === 'AbortError') return; // closed by the user
-      }
-      try {
-        await navigator.clipboard.writeText(url);
-        toast('Link kopiert');
-      } catch {
-        toast('Teilen nicht möglich', { error: true });
-      }
-    };
+    const share = (url) => shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}" auf Splittable:`, url });
     on('[data-share]', async () => {
       const ready = store.inviteLink(g.id);
       if (ready) return share(ready);

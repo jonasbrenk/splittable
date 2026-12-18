@@ -10,6 +10,7 @@ import { toast } from '../ui/toast.js';
 import { VERSION } from '../version.js';
 import { checkForUpdates } from '../update.js';
 import { isInstalled, openInstall } from '../ui/install.js';
+import { shareLink } from '../ui/share.js';
 
 function passwordSheet() {
   return openSheet({
@@ -66,6 +67,7 @@ export default {
         </ul>
         <ul class="list card">
           ${isInstalled() ? '' : html`<li><button class="row" data-install>${icon('plus')}<span class="row-main row-title">Als App installieren</span>${icon('chevron', 'row-chevron')}</button></li>`}
+          <li><button class="row" data-share-app>${icon('share')}<span class="row-main row-title">Splittable weiterempfehlen</span></button></li>
           <li><button class="row" data-update>${icon('refresh')}<span class="row-main row-title">Nach Updates suchen</span></button></li>
         </ul>
         <p class="version">Splittable ${VERSION}</p>
@@ -79,6 +81,7 @@ export default {
     });
     on('[data-password]', passwordSheet);
     on('[data-install]', openInstall);
+    on('[data-share-app]', () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin }));
     on('[data-update]', async (e) => {
       const btn = e.currentTarget;
       const title = btn.querySelector('.row-title');
