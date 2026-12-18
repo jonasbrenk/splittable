@@ -429,7 +429,7 @@ export const groupView = {
     addEventListener('scroll', onScroll, { passive: true });
     addEventListener('resize', remeasure);
 
-    swipeRows(root.querySelector('.g-body'), async (id, row) => {
+    const unswipe = swipeRows(root.querySelector('.g-body'), async (id, row) => {
       const e = store.expense(g, id);
       const what = e?.type === 'payment' ? 'Zahlung' : `„${e?.title ?? ''}“`;
       const ok = await confirmDanger({ title: `${what} löschen?` });
@@ -444,6 +444,7 @@ export const groupView = {
       }, 220);
     });
     return () => {
+      unswipe();
       docEl.classList.remove('g-top');
       docEl.style.removeProperty('--over-top');
       removeEventListener('scroll', onScroll);
