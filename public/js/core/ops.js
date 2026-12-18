@@ -113,7 +113,8 @@ function paymentInput(g, i, strict) {
     if (rate === null) rate = Number((base / amount).toPrecision(6));
     else need(Math.abs(base - amount * rate) <= amount * rate * 0.25 + rate + 1, 'base');
   }
-  return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date }, g.currency);
+  // `full`: paid as the whole open amount ("alles ausgeglichen"); a change of currency keeps it settled (rebase.js).
+  return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date, full: i.full === true }, g.currency);
 }
 
 /**

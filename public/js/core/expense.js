@@ -41,7 +41,7 @@ export function buildExpense(input, baseCurrency) {
  * rate: units of the group currency per unit of `currency` (only when they differ).
  * exact: the amount in the group currency, when known exactly (a full settlement); otherwise amount × rate.
  */
-export function buildPayment({ id, from, to, amount, currency, date, rate = null, base: exact }, baseCurrency = currency) {
+export function buildPayment({ id, from, to, amount, currency, date, rate = null, base: exact, full = false }, baseCurrency = currency) {
   const foreign = currency !== baseCurrency;
   const pending = foreign && exact == null && rate == null; // rate not known yet: counts 0 until the server sets it
   const base = !foreign ? amount : (exact ?? (pending ? 0 : Math.round(amount * rate)));
@@ -59,6 +59,7 @@ export function buildPayment({ id, from, to, amount, currency, date, rate = null
     split: null,
     shares: { [to]: base },
     deleted: false,
+    ...(full ? { full: true } : {}),
     ...(pending ? { pending: true } : {}),
   };
 }

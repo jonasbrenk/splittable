@@ -168,9 +168,10 @@ export default {
     save.addEventListener('click', () => {
       if (!valid()) return;
       const amount = parseAmount(d.text);
+      const full = !!settles(); // the whole open amount: stays settled whatever the currency (rebase.js)
       const exact = foreign() ? settles() : null;
       // No rate: the server puts in the rate of the day. Settling exactly: booked as the open amount.
-      const e = store.addPayment(g.id, { from: d.from, to: d.to, amount, date: d.date, ...(foreign() ? { currency: d.currency, ...(exact ? { base: exact } : {}) } : {}) });
+      const e = store.addPayment(g.id, { from: d.from, to: d.to, amount, date: d.date, full, ...(foreign() ? { currency: d.currency, ...(exact ? { base: exact } : {}) } : {}) });
       sessionStorage.setItem('sf-flash', e.id);
       back(`/g/${g.id}/salden`);
       toast(`${formatMoney(amount, d.currency)} erfasst`);

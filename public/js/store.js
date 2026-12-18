@@ -310,9 +310,9 @@ export const store = {
     return { id };
   },
   /** `base`: the exact group-currency amount it settles (paying the open amount in another currency). */
-  addPayment(gid, { from, to, amount, date, currency, rate, base }) {
+  addPayment(gid, { from, to, amount, date, currency, rate, base, full }) {
     const id = uid();
-    queue(gid, { id: uid(), type: 'payment.add', ccy: view(gid)?.currency, input: { id, from, to, amount, date, ...(currency ? { currency, ...(rate ? { rate } : {}), ...(base ? { base } : {}) } : {}) } });
+    queue(gid, { id: uid(), type: 'payment.add', ccy: view(gid)?.currency, input: { id, from, to, amount, date, ...(full ? { full: true } : {}), ...(currency ? { currency, ...(rate ? { rate } : {}), ...(base ? { base } : {}) } : {}) } });
     return { id };
   },
   /** entries: [{ kind: 'expense', input } | { kind: 'payment', input: { from, to, amount, date } }] (group currency). */
