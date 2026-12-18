@@ -120,7 +120,8 @@ const GROUP_PAGE = /^\/g\/([^/]+)\/?$/;
 let lastGroup = null;
 
 /** `groupExists(id)`: whether a remembered group is still there (it may have been deleted or left). */
-export function updateDock(path, user, groupExists = () => true) {
+/** `instant`: change without animating (the page is already in view, e.g. after a system back swipe). */
+export function updateDock(path, user, groupExists = () => true, instant = false) {
   let dock = document.getElementById('dock');
   if (!dock) {
     dock = document.createElement('div');
@@ -179,7 +180,12 @@ export function updateDock(path, user, groupExists = () => true) {
   const avHtml = String(avatar(user, 'xs'));
   if (av.innerHTML !== avHtml) av.innerHTML = avHtml;
   const fab = dock.querySelector('.fab');
-  dock.classList.toggle('with-action', !!group);
+  if (instant && dock.classList.contains('with-action') !== !!group) {
+    dock.classList.add('instant');
+    dock.classList.toggle('with-action', !!group);
+    void dock.offsetWidth; // apply without the transition
+    requestAnimationFrame(() => dock.classList.remove('instant'));
+  } else dock.classList.toggle('with-action', !!group);
   if (group) {
     fab.href = `/g/${encodeURIComponent(group)}/neu`;
     fab.tabIndex = 0;

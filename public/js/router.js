@@ -71,7 +71,8 @@ export function skipTransition() {
 }
 
 let afterRender = null;
-/** `fn(path)` runs after every render (e.g. to update the persistent tab bar). */
+/** `fn(path, { swiped })` runs after every render (e.g. to update the persistent tab bar); `swiped`: after a system
+ * back swipe, which already showed the page (so nothing should animate into place any more). */
 export function onRender(fn) {
   afterRender = fn;
 }
@@ -82,7 +83,7 @@ export function guard(fn) {
   guardFn = fn;
 }
 
-function render(dir, keepY) {
+function render(dir, keepY, swiped = false) {
   const to = guardFn?.(location.pathname + location.search);
   if (to && to !== location.pathname + location.search) history.replaceState(history.state, '', to);
   const { view, params } = match(location.pathname);
@@ -112,7 +113,7 @@ function render(dir, keepY) {
     scrollTo(0, y);
     current = { view, ctx, cleanup: view.mount?.(root, ctx) };
     setTheme(view.theme?.(ctx));
-    afterRender?.(location.pathname);
+    afterRender?.(location.pathname, { swiped });
   };
 
   if (skipNext) {
@@ -145,7 +146,7 @@ export function start() {
     const dir = mine && !e.hasUAVisualTransition ? (i < index ? 'back' : 'forward') : 'none';
     index = i;
     if (interceptor?.()) return;
-    render(dir, dir === 'back' || dir === 'none' ? (scrolls.get(i) ?? 0) : 0);
+    render(dir, dir === 'back' || dir === 'none' ? (scrolls.get(i) ?? 0) : 0, !mine);
   });
 
   document.addEventListener('click', (e) => {

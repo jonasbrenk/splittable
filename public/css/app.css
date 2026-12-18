@@ -1239,6 +1239,7 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 .dock.with-action .fab { opacity: 1; transform: none; pointer-events: auto; transition-delay: 0.08s; }
 .dock.with-action .fab:active { transform: scale(0.9); transition-delay: 0s; }
 .fab .i { width: 22px; height: 22px; stroke-width: 2.5; }
+.dock.instant .fab, .dock.instant .tab-bar { transition: none; }
 .tab {
   display: flex;
   flex-direction: column;
