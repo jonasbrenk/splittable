@@ -7,8 +7,8 @@
 //   open amount between the two; one in another currency than the new one that comes within 3 % (at least 0,50 €)
 //   of what the payer owed, the receiver was owed, or the open amount between the two, counts as exactly that
 //   (rates move a little in between). One in the new currency counts exactly what was paid.
-// - Who owed someone nothing before still owes them nothing; who was at 0 before stays at 0; nobody owes a removed
-//   member anything or is owed anything by one.
+// - Who was at 0 before stays at 0, and who was removed from the group is always at 0. With debts shown person by
+//   person, also per pair: who owed someone nothing still owes them nothing, and nobody owes a removed member.
 import { buildExpense } from './expense.js';
 import { balances, transfers } from './balances.js';
 
@@ -81,11 +81,11 @@ export function rebase(g, to, rates) {
     out.push(n);
     if (!n.deleted) add(n);
   }
-  // Who owed whom nothing before still owes nothing, and nobody owes a removed member or is owed by one: a leftover
-  // from the rates goes into their last payment, or else their last expense together.
+  // With debts shown person by person: who owed whom nothing before still owes nothing, and nobody owes a removed
+  // member or is owed by one. A leftover from the rates goes into their last payment, or else last expense together.
   const was = pairs(g.expenses);
   const gone = new Set(g.members.filter((m) => m.archived).map((m) => m.id));
-  const ids = g.members.map((m) => m.id).sort();
+  const ids = g.simplify === false ? g.members.map((m) => m.id).sort() : [];
   const fixed = new Set();
   for (const a of ids) {
     for (const b of ids) {
