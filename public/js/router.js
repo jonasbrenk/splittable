@@ -41,9 +41,12 @@ export function navigate(to, { replace = false, dir, top = false } = {}) {
 }
 
 /** Go back in history, or replace with `fallback` when the page was opened directly. */
+let ownBack = false;
 export function back(fallback = '/') {
-  if (index > 0) history.back();
-  else navigate(fallback, { replace: true, dir: 'back' });
+  if (index > 0) {
+    ownBack = true; // animated by us (unlike a back swipe or the browser's back button, see popstate)
+    history.back();
+  } else navigate(fallback, { replace: true, dir: 'back' });
 }
 
 /** Re-render the current view in place (after a store change). */
@@ -135,7 +138,11 @@ export function start() {
   addEventListener('popstate', (e) => {
     const i = e.state?.i ?? 0;
     scrolls.set(index, scrollY);
-    const dir = e.hasUAVisualTransition ? 'none' : i < index ? 'back' : 'forward';
+    // Only our own back is animated here. A system back swipe has already animated the page, and iOS does not say so
+    // (no hasUAVisualTransition): a second animation on top of it left a long grey screen.
+    const mine = ownBack;
+    ownBack = false;
+    const dir = mine && !e.hasUAVisualTransition ? (i < index ? 'back' : 'forward') : 'none';
     index = i;
     if (interceptor?.()) return;
     render(dir, dir === 'back' || dir === 'none' ? (scrolls.get(i) ?? 0) : 0);

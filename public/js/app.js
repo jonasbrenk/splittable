@@ -83,10 +83,11 @@ store.subscribe(() => {
 });
 start();
 
-// The installed app has no browser back gesture: swipe from the left edge goes back.
+// The installed app may have no back gesture of its own: swipe from the left edge goes back (unless iOS did).
 if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
   let x0 = null;
   let y0 = 0;
+  addEventListener('popstate', () => (x0 = null)); // the system's own back swipe went back already
   addEventListener('touchstart', (e) => {
     const t = e.touches[0];
     x0 = t.clientX < 24 && !TAB_ROOTS.includes(location.pathname) && !document.querySelector('.sheet-wrap') ? t.clientX : null;
