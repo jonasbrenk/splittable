@@ -67,6 +67,8 @@ function sync() {
   return syncing;
 }
 
+let unsaved = false; // after the last sync: something the server could not take (it is sent again)
+
 async function flush() {
   // A group the server cannot take right now (5xx) waits for the next sync; the other groups go on.
   const later = new Set();
@@ -78,7 +80,10 @@ async function flush() {
   };
   for (;;) {
     const first = outbox.find((o) => !later.has(o.gid));
-    if (!first) return;
+    if (!first) {
+      unsaved = later.size > 0;
+      return;
+    }
     if (first.kind === 'create') {
       try {
         const r = await api('/groups', { method: 'POST', body: { group: first.group, meId: first.meId } });
@@ -209,6 +214,8 @@ export const store = {
   saved: () => saving,
   user: () => user,
   online: () => online,
+  /** The server refused something for now (an error on its side); it is sent again with every sync. */
+  unsaved: () => unsaved,
   pending: () => outbox.length,
   /** Ids of entries with changes not yet at the server ("vorgemerkt"; their rate is set there). */
   pendingIds(gid) {
