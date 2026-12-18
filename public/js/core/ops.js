@@ -176,6 +176,7 @@ export function apply(g, op, actor, strict = false) {
     case 'member.update': {
       const m = member(g, op.memberId);
       const p = op.patch ?? {};
+      need(!('name' in p) || !m.claimed, 'claimed'); // with an account: the account's name
       const name = 'name' in p ? text(p.name, 40) : m.name;
       if ('archived' in p) need(!p.archived || m.id !== actor, 'self');
       m.name = name;

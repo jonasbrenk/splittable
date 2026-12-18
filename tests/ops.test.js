@@ -156,3 +156,11 @@ test('the smallest leftover (one cent) can be settled exactly in another currenc
   apply(g, { id: 'op61xxxx', at, type: 'payment.add', input: { id: 'pa61xxxx', from: t.from, to: t.to, amount: eur, currency: 'EUR', rate: 3.911, base: 1, date: '2026-12-06' } }, 'aaaaaa');
   assert.deepEqual(balances(g), { aaaaaa: 0, bbbbbb: 0 });
 });
+
+test('a member with an account keeps its name', () => {
+  const g = newGroup({ id: 'grp000009', name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', at: '2026-12-18T10:00:00.000Z', members: [{ id: 'aaaaaa', name: 'A' }, { id: 'bbbbbb', name: 'B' }] });
+  g.members[1].claimed = true;
+  assert.throws(() => apply(g, { id: 'op00000001', at: '2026-12-18T10:00:00.000Z', type: 'member.update', memberId: 'bbbbbb', patch: { name: 'X' } }, 'aaaaaa'), OpError);
+  apply(g, { id: 'op00000002', at: '2026-12-18T10:00:00.000Z', type: 'member.update', memberId: 'aaaaaa', patch: { name: 'Anna' } }, 'bbbbbb');
+  assert.equal(g.members[0].name, 'Anna');
+});

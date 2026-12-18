@@ -114,13 +114,16 @@ async function api(request, env, ctx, path) {
   if (path === '/api/me' && method === 'PATCH') {
     const name = String((await body(request, 10_000)).name ?? '').trim().replace(/\s+/g, ' ');
     if (!name || name.length > 40) throw new HttpError(400, 'Name fehlt');
-    return json({ user: await accounts(env).rename(uid, name) }, { headers });
+    const user = await accounts(env).rename(uid, name);
+    // The name in every group follows right away.
+    await Promise.all((await accounts(env).groups(uid)).map((id) => group(env, id).version(uid, user.name)));
+    return json({ user }, { headers });
   }
 
   // ---- groups ----
   if (path === '/api/groups' && method === 'GET') {
     const ids = await accounts(env).groups(uid);
-    const versions = await Promise.all(ids.map((id) => group(env, id).version(uid)));
+    const versions = await Promise.all(ids.map((id) => group(env, id).version(uid, s.user.name)));
     return json({ groups: ids.map((id, i) => ({ id, version: versions[i] })).filter((g) => g.version) }, { headers });
   }
   if (path === '/api/groups' && method === 'POST') {
@@ -128,7 +131,7 @@ async function api(request, env, ctx, path) {
     if (!ID.test(b.group?.id ?? '')) throw new HttpError(400, 'Ungültig');
     let r;
     try {
-      r = await group(env, b.group.id).create({ group: { ...b.group, at: new Date().toISOString() }, userId: uid, meId: b.meId });
+      r = await group(env, b.group.id).create({ group: { ...b.group, at: new Date().toISOString() }, userId: uid, meId: b.meId, userName: s.user.name });
     } catch {
       throw new HttpError(400, 'Ungültig');
     }
@@ -151,6 +154,7 @@ async function api(request, env, ctx, path) {
         memberId: typeof b.memberId === 'string' ? b.memberId : null,
         name: typeof b.name === 'string' ? b.name : '',
         newId: typeof b.newId === 'string' ? b.newId : '',
+        userName: s.user.name,
       });
       if (r.error === 'invite') throw new HttpError(404, 'Link ungültig');
       if (r.error === 'taken') throw new HttpError(409, 'Schon vergeben');

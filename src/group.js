@@ -32,6 +32,15 @@ export class Group extends DurableObject {
     return this.sql.exec('SELECT member_id FROM links WHERE user_id = ?', userId).toArray()[0]?.member_id ?? null;
   }
 
+  /** A member with an account is called by the account's name, in every group (not renamed by others). */
+  #named(g, memberId, name) {
+    const m = g.members.find((x) => x.id === memberId);
+    const n = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+    if (!m || !n || m.name === n) return false;
+    m.name = n;
+    return true;
+  }
+
   #view(g, version, me) {
     const claimed = new Set(this.sql.exec('SELECT member_id FROM links').toArray().map((r) => r.member_id));
     return { ...g, members: g.members.map((m) => ({ ...m, claimed: claimed.has(m.id) })), me, version };
@@ -48,10 +57,11 @@ export class Group extends DurableObject {
     return `/api/groups/${gid}/photos/${id}`;
   }
 
-  create({ group, userId, meId }) {
+  create({ group, userId, meId, userName }) {
     if (this.#load()) return { error: 'exists' };
     const g = newGroup(group);
     if (!g.members.some((m) => m.id === meId)) return { error: 'me' };
+    this.#named(g, meId, userName);
     g.photo = this.#storePhotos(g.id, g.photo);
     this.sql.exec('INSERT INTO links VALUES (?, ?)', meId, userId);
     this.#save(g, 1);
@@ -64,9 +74,13 @@ export class Group extends DurableObject {
     return me ? this.#view(d.g, d.version, me) : null;
   }
 
-  version(userId) {
+  /** The group's version for a member; with `userName`, their name in the group follows their account first. */
+  version(userId, userName) {
     const d = this.#load();
-    return d && this.#memberOf(userId) ? d.version : null;
+    const me = d && this.#memberOf(userId);
+    if (!me) return null;
+    if (this.#named(d.g, me, userName)) this.#save(d.g, ++d.version);
+    return d.version;
   }
 
   /** Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. */
@@ -84,6 +98,10 @@ export class Group extends DurableObject {
         const op = { ...raw, at: Number.isFinite(at) && at <= now.getTime() ? new Date(at).toISOString() : now.toISOString() };
         try {
           const trial = structuredClone(d.g);
+          // Members with an account keep the account's name.
+          if (op.type === 'member.update' && op.patch && 'name' in op.patch && this.sql.exec('SELECT 1 FROM links WHERE member_id = ?', op.memberId).toArray().length) {
+            throw new OpError('claimed');
+          }
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
           apply(trial, op, me, true); // strict: every rate set (index.js puts them in)
@@ -147,7 +165,7 @@ export class Group extends DurableObject {
   }
 
   /** Joins as an existing, unclaimed member, or as a new member with `name`. */
-  join(secret, userId, { memberId, name, newId }) {
+  join(secret, userId, { memberId, name, newId, userName }) {
     const d = this.#load();
     if (!d || !this.#checkInvite(secret)) return { error: 'invite' };
     const me = this.#memberOf(userId);
@@ -167,6 +185,7 @@ export class Group extends DurableObject {
       this.#save(d.g, ++d.version);
     }
     this.sql.exec('INSERT INTO links VALUES (?, ?)', id, userId);
+    this.#named(d.g, id, userName);
     this.#save(d.g, ++d.version);
     return { group: this.#view(d.g, d.version, id) };
   }

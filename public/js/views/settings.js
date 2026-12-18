@@ -32,7 +32,11 @@ function memberSheet(g, m) {
     title: m.name,
     body: html`
       <ul class="list card">
-        <li><button class="row" data-act="rename">${icon('pencil')}<span class="row-main row-title">Umbenennen</span></button></li>
+        ${m.id === me
+          ? html`<li><button class="row" data-act="profile">${icon('pencil')}<span class="row-main row-title">Name im Profil ändern</span>${icon('chevron', 'row-chevron')}</button></li>`
+          : m.claimed
+            ? ''
+            : html`<li><button class="row" data-act="rename">${icon('pencil')}<span class="row-main row-title">Umbenennen</span></button></li>`}
         ${m.archived
           ? html`<li><button class="row" data-act="restore">${icon('userPlus')}<span class="row-main row-title">Wiederherstellen</span></button></li>`
           : html`<li><button class="row danger-text" data-act="archive" ${bal !== 0 || m.id === me ? 'disabled' : ''}>
@@ -44,6 +48,7 @@ function memberSheet(g, m) {
         b.addEventListener('click', async () => {
           const act = b.dataset.act;
           close();
+          if (act === 'profile') navigate('/profil');
           if (act === 'rename') {
             const name = await promptText({ title: 'Name', value: m.name });
             if (name) store.updateMember(g.id, m.id, { name });

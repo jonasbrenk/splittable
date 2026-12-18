@@ -226,6 +226,7 @@ export const store = {
   async rename(name) {
     user = (await api('/me', { method: 'PATCH', body: { name } })).user;
     changed();
+    sync(); // the name in every group follows (server side)
   },
   changePassword: (old, password) => api('/auth/password', { method: 'POST', body: { old, password } }),
 
