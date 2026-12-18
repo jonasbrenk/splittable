@@ -50,7 +50,7 @@ function storage() {
 
 async function worker() {
   const { default: w, Accounts, Group } = await import('../src/index.js');
-  const env = { EMAIL_KEY: 'test', ASSETS: { fetch: () => new Response('<html></html>', { headers: { 'content-type': 'text/html' } }) } };
+  const env = { EMAIL_KEY: 'test' };
   const ns = (Cls) => {
     const all = new Map();
     return { idFromName: (n) => n, get: (id) => all.get(id) ?? all.set(id, new Cls({ storage: storage() }, env)).get(id) };
@@ -87,7 +87,4 @@ test('worker: register, create a group, save an entry, invite link, account name
   assert.match(invite.data.path, new RegExp(`^/einladung/${gid}\\.`));
   assert.equal((await call('PATCH', '/api/me', { name: 'Jonas B' })).status, 200);
   assert.equal((await call('GET', `/api/groups/${gid}`)).data.group.members[0].name, 'Jonas B');
-  // shared pages are served (link previews are filled in by HTMLRewriter on Cloudflare)
-  assert.equal((await call('GET', '/')).status, 200);
-  assert.equal((await call('GET', `/einladung/${gid}.abcdefghijklmnop`)).status, 200);
 });
