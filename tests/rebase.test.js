@@ -257,3 +257,24 @@ test('who owed someone nothing still owes them nothing', () => {
     assert.ok(transfers(g).some((t) => t.from === C && t.to === B), to);
   }
 });
+
+test('an entry made offline before someone changed the currency is booked in the new one, not lost', async () => {
+  const { retarget } = await import('../src/rates.js');
+  const g = group();
+  expense(g, { amount: 10000, date: '2026-12-01' });
+  change(g, 'EUR', toEur);
+  // made offline while the group was still in PEN
+  const ex = { id: id('op'), at, type: 'expense.save', ccy: 'PEN', input: { id: id('ex'), title: 'Y', category: 'food', amount: 2000, currency: 'PEN', rate: 1, date: '2026-12-02', paidBy: B, split: { mode: 'equal', values: { [A]: 1, [B]: 1 } } } };
+  const pa = { id: id('op'), at, type: 'payment.add', ccy: 'PEN', input: { id: id('pa'), from: B, to: A, amount: 500, currency: 'EUR', base: 2500, full: true, date: '2026-12-02' } };
+  retarget(ex, 'EUR');
+  retarget(pa, 'EUR');
+  assert.equal(ex.ccy, 'EUR');
+  assert.equal(ex.input.rate, undefined);
+  assert.equal(pa.input.base, undefined);
+  ex.input.rate = 0.2; // what fillRates puts in
+  apply(g, ex, B, true);
+  apply(g, pa, B, true);
+  assert.equal(g.expenses.at(-2).base, 400);
+  assert.equal(g.expenses.at(-1).base, 500);
+  assert.equal(g.expenses.at(-1).full, true);
+});

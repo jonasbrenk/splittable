@@ -190,7 +190,10 @@ async function api(request, env, ctx, path) {
       if (!Array.isArray(b.ops)) throw new HttpError(400, 'Ungültig');
       // Rates come from here, not from the app (the same tables, see rates.js): of every entry's day, and for a
       // change of group currency.
+      let cur = (await stub.get(uid))?.currency;
       for (const op of b.ops) {
+        retarget(op, cur);
+        if (op?.type === 'group.currency' && op.from === cur && typeof op.to === 'string') cur = op.to;
         if (!(await fillRates(new URL(request.url).origin, ctx, op))) throw new HttpError(503, 'Kurse gerade nicht verfügbar');
         if (op?.type !== 'group.currency' || typeof op.to !== 'string') continue;
         const r = await ratesInto(new URL(request.url).origin, ctx, op.to, op.rates);

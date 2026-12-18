@@ -74,6 +74,21 @@ export async function ratesInto(origin, ctx, to, wanted) {
 }
 
 /**
+ * An entry made for another group currency than the current one (offline, while someone changed it) is booked in the
+ * current one: amounts and split are in the entry's own currency, so only its rate (and an exact settling amount) go.
+ */
+export function retarget(op, to) {
+  const inputs = op?.type === 'expense.save' || op?.type === 'payment.add' ? [op.input] : op?.type === 'import' && Array.isArray(op.entries) ? op.entries.map((x) => x?.input) : null;
+  if (!inputs || typeof op.ccy !== 'string' || typeof to !== 'string' || op.ccy === to) return;
+  op.ccy = to;
+  for (const i of inputs) {
+    if (!i || typeof i !== 'object') continue;
+    delete i.rate;
+    delete i.base;
+  }
+}
+
+/**
  * Puts the rate of its day into every entry of an op in another currency than the group's (`op.ccy`, which the op is
  * refused without matching, see ops.js): typed-in or stale rates from the app never count. False when a table is
  * unavailable (the app sends the op again later). Ops without `ccy` (older apps) keep their rate.
