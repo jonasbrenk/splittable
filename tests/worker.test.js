@@ -88,3 +88,56 @@ test('worker: register, create a group, save an entry, invite link, account name
   assert.equal((await call('PATCH', '/api/me', { name: 'Jonas B' })).status, 200);
   assert.equal((await call('GET', `/api/groups/${gid}`)).data.group.members[0].name, 'Jonas B');
 });
+
+test('worker: entry of today before its table is out, currency changes back and forth: nothing drifts', async () => {
+  const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const [yesterday, today] = [day(-1), day(0)];
+  const published = { [yesterday]: { pen: 4, eur: 1 } }; // today's not out yet
+  const saved = { caches: globalThis.caches, fetch: globalThis.fetch };
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  globalThis.fetch = async (url) => {
+    const m = String(url).match(/@([\w-]+)\/|\/\/([\w-]+)\.currency-api/);
+    const want = m?.[1] ?? m?.[2];
+    const d = want === 'latest' ? Object.keys(published).sort().at(-1) : want;
+    return published[d] ? new Response(JSON.stringify({ date: d, eur: published[d] })) : new Response('{}', { status: 404 });
+  };
+  try {
+    const call = await worker();
+    await call('POST', '/api/auth/register', { name: 'Jonas', email: 'k@x.de', password: 'tester-passwort' });
+    const gid = 'grptest0002';
+    const members = [{ id: 'meme000001', name: 'J' }, { id: 'other00001', name: 'L' }];
+    await call('POST', '/api/groups', { group: { id: gid, name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', members }, meId: 'meme000001' });
+    const at = new Date().toISOString();
+    const split = { mode: 'equal', values: { meme000001: 1, other00001: 1 } };
+    const entry = (n, input) => ({ id: `op0000000${n}`, at, type: 'expense.save', ccy: 'EUR', input: { id: `ex0000000${n}`, title: 'X', category: 'food', date: today, paidBy: 'meme000001', split, ...input } });
+    let r = await call('POST', `/api/groups/${gid}/ops`, {
+      ops: [
+        entry(1, { amount: 10000, currency: 'PEN', rate: 0.25, rateDate: yesterday }), // as booked by the app
+        entry(2, { amount: 10000, currency: 'PEN', rate: 0.5, rateDate: yesterday }), // a made-up rate
+        entry(3, { amount: 3000, currency: 'EUR', rate: 1 }),
+      ],
+    });
+    assert.deepEqual(r.data.rejected, []);
+    const [e1, e2] = r.data.group.expenses;
+    assert.deepEqual([e1.rate, e1.rateDate, e1.base], [0.25, yesterday, 2500]);
+    assert.deepEqual([e2.rate, e2.rateDate, e2.base], [0.25, yesterday, 2500]); // replaced by the table's
+    const balances = (g) => JSON.stringify(g.expenses.map((e) => [e.base, e.shares]));
+    const inEur = balances(r.data.group);
+    const change = async (n, from, to) => {
+      const { ratesNeeded } = await import('../public/js/core/rebase.js');
+      const g = (await call('GET', `/api/groups/${gid}`)).data.group;
+      // As the app sends them (ratesFor); the server puts in its own.
+      const rates = Object.fromEntries(Object.entries(ratesNeeded(g, to)).map(([d, list]) => [d, Object.fromEntries(list.map((c) => [c, 1]))]));
+      const res = await call('POST', `/api/groups/${gid}/ops`, { ops: [{ id: `opcur0000${n}`, at, type: 'group.currency', from, to, rates }] });
+      assert.deepEqual(res.data.rejected, []);
+      return res.data.group;
+    };
+    const inPen = balances(await change(1, 'EUR', 'PEN'));
+    published[today] = { pen: 5, eur: 1 }; // today's table comes out, with another rate
+    assert.equal(balances(await change(2, 'PEN', 'EUR')), inEur);
+    assert.equal(balances(await change(3, 'EUR', 'PEN')), inPen);
+    assert.equal(balances(await change(4, 'PEN', 'EUR')), inEur);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

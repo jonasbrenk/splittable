@@ -33,7 +33,7 @@ const rate = (eur, from, to) => (eur?.[from] && eur?.[to] ? Number((eur[to] / eu
 async function cached(origin, ctx, day) {
   const today = new Date().toISOString().slice(0, 10);
   let date = day ?? today;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date >= today || date < '2024-03-02') date = 'latest';
+  if (!DAY.test(date) || date >= today || date < '2024-03-02') date = 'latest';
 
   const cache = caches.default;
   const key = new Request(`${origin}/api/rates/${date}${date === 'latest' ? `-${today}` : ''}`);
@@ -62,23 +62,27 @@ export async function rates(request, ctx) {
 }
 
 /**
- * The rates for a change of group currency, from the same tables the app gets: { date: { CUR: units of `to` per 1 CUR } }
- * for the pairs in `wanted` (same shape, values ignored), computed exactly like the app does (rates.js). Null when a
- * table is unavailable.
+ * The rates for a change of group currency, from the same tables the app gets: { rates: { date: { CUR: units of `to`
+ * per 1 CUR } }, tables: { date: date of the table used, where that day's own was not out yet } } for the pairs in
+ * `wanted` (same shape, values ignored), computed exactly like the app does (rates.js). Null when a table is
+ * unavailable.
  */
 export async function ratesInto(origin, ctx, to, wanted) {
-  const out = {};
+  const rates = {};
+  const tables = {};
   for (const [date, list] of Object.entries(wanted ?? {}).slice(0, 2000)) {
-    if (!list || typeof list !== 'object') continue;
+    if (!list || typeof list !== 'object' || !DAY.test(date)) continue;
     const res = await cached(origin, ctx, date);
     if (!res.ok) return null;
-    const { eur } = await res.json();
-    out[date] = {};
+    const t = await res.json();
+    rates[date] = {};
     for (const cur of Object.keys(list)) {
-      if (eur[cur] && eur[to]) out[date][cur] = Number((eur[to] / eur[cur]).toPrecision(6));
+      const r = rate(t.eur, cur, to);
+      if (r) rates[date][cur] = r;
     }
+    if (t.date !== date) tables[date] = t.date;
   }
-  return out;
+  return { rates, tables };
 }
 
 /**

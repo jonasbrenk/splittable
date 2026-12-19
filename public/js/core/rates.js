@@ -84,20 +84,23 @@ export function bookedRate(from, to, date) {
 }
 
 /**
- * The rates for a change of group currency (see rebase.js): { date: { CUR: units of `to` per 1 CUR } }, or null when
- * one is not available (offline). The server puts in the same rates itself.
+ * The rates for a change of group currency (see rebase.js): { rates: { date: { CUR: units of `to` per 1 CUR } },
+ * tables: { date: date of the table used, where that day's own is not out yet } }, or null when one is not available
+ * (offline). The server puts in the same itself (src/rates.js ratesInto).
  */
 export async function ratesFor(needed, to) {
-  const out = {};
+  const rates = {};
+  const tables = {};
   const dates = Object.entries(needed);
-  const tables = await Promise.all(dates.map(([date]) => table(date, true)));
+  const got = await Promise.all(dates.map(([date]) => table(date, true)));
   for (const [i, [date, list]] of dates.entries()) {
-    out[date] = {};
+    rates[date] = {};
     for (const cur of list) {
-      const r = rate(tables[i]?.eur, cur, to);
+      const r = rate(got[i]?.eur, cur, to);
       if (!r) return null;
-      out[date][cur] = r;
+      rates[date][cur] = r;
     }
+    if (got[i].date !== date) tables[date] = got[i].date;
   }
-  return out;
+  return { rates, tables };
 }

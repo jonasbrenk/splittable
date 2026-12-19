@@ -129,13 +129,13 @@ function currencySheet(g, to) {
       <div data-preview><div class="spinner"></div></div>`,
     async mount(node, close) {
       const box = node.querySelector('[data-preview]');
-      const rates = await ratesFor(ratesNeeded(g, to), to);
-      if (!rates) {
+      const fx = await ratesFor(ratesNeeded(g, to), to);
+      if (!fx) {
         box.replaceWith(el(html`<p class="sheet-text bad-text">Wechselkurse gerade nicht verfügbar. Bitte später erneut versuchen.</p>`));
         return;
       }
       const before = balances(g);
-      const after = balances({ ...g, expenses: rebase(g, to, rates) });
+      const after = balances({ ...g, expenses: rebase(g, to, fx.rates, fx.tables) });
       const people = g.members.filter((m) => !m.archived || before[m.id] || after[m.id]);
       box.replaceWith(el(html`<div>
         <ul class="list card">
@@ -149,7 +149,7 @@ function currencySheet(g, to) {
       </div>`));
       node.querySelector('[data-ok]').addEventListener('click', () => {
         if (store.group(g.id)?.currency !== g.currency) return close(); // changed meanwhile
-        store.changeCurrency(g.id, to, rates);
+        store.changeCurrency(g.id, to, fx);
         close();
         toast(`Gruppenwährung: ${to}`);
       });

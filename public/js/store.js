@@ -389,8 +389,8 @@ export const store = {
   },
   updateMember: (gid, memberId, patch) => queue(gid, { id: uid(), type: 'member.update', memberId, patch }),
 
-  /** New group currency for a group with entries; `rates` from ratesFor() in core/rates.js (the server puts in its own). */
-  changeCurrency: (gid, to, rates) => queue(gid, { id: uid(), type: 'group.currency', from: view(gid).currency, to, rates }),
+  /** New group currency for a group with entries; `{ rates, tables }` from ratesFor() in core/rates.js (the server puts in its own). */
+  changeCurrency: (gid, to, { rates, tables }) => queue(gid, { id: uid(), type: 'group.currency', from: view(gid).currency, to, rates, tables }),
 
   saveExpense(gid, input) {
     const id = input.id ?? uid();

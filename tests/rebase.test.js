@@ -347,3 +347,40 @@ test('the server keeps the rate the app booked with when that table gives it, el
     Object.assign(globalThis, saved);
   }
 });
+
+test('a change made before the day\'s own table was out keeps counting by the table it used: no drift later', () => {
+  const g = group('EUR');
+  expense(g, { amount: 10000, currency: 'PEN', rate: 0.25, date: '2026-12-03' }); // booked with the 3rd's table
+  expense(g, { amount: 3000, date: '2026-12-04', paidBy: B }); // in EUR: no table needed then
+  const before = balances(g);
+  // On the 4th, before the 4th's table is out: the EUR entry goes into PEN by the 3rd's table (the server says so).
+  apply(g, { id: id('op'), at, type: 'group.currency', from: 'EUR', to: 'PEN', rates: { '2026-12-04': { EUR: 4 } }, tables: { '2026-12-04': '2026-12-03' } }, A);
+  assert.equal(g.expenses[1].rateDate, '2026-12-03');
+  assert.equal(g.expenses[0].rateDate, undefined); // its own table: nothing to note
+  const inPen = balances(g);
+  // Back to EUR, then into PEN again once the 4th's own table (another rate) is out: the same as the first time.
+  change(g, 'EUR', { '2026-12-03': { PEN: 0.25 } });
+  assert.deepEqual(balances(g), before);
+  assert.deepEqual(ratesNeeded(g, 'PEN'), { '2026-12-03': ['EUR'] });
+  change(g, 'PEN', { '2026-12-03': { EUR: 4 }, '2026-12-04': { EUR: 5 } });
+  assert.deepEqual(balances(g), inPen);
+});
+
+test('editing an entry keeps the table it counts by only while its day stays, and is never left pending', () => {
+  const g = group('EUR');
+  const save = (input) => apply(g, { id: id('op'), at, type: 'expense.save', input: { title: 'X', category: 'food', paidBy: A, split: { mode: 'equal', values: { [A]: 1, [B]: 1 } }, ...input } }, A);
+  save({ id: 'exedit0001', amount: 10000, currency: 'PEN', rate: 0.25, rateDate: '2026-12-02', date: '2026-12-03' });
+  assert.equal(g.expenses[0].rateDate, '2026-12-02');
+  save({ id: 'exedit0001', amount: 10000, currency: 'PEN', rate: 0.2, date: '2026-12-05' }); // other day: its own table
+  assert.equal(g.expenses[0].rateDate, undefined);
+  save({ id: 'exedit0001', amount: 10000, currency: 'PEN', rate: null, date: '2026-12-05' }); // offline, no table
+  assert.equal(g.expenses[0].pending, true);
+  save({ id: 'exedit0001', amount: 10000, currency: 'PEN', rate: 0.2, date: '2026-12-05' });
+  assert.equal(g.expenses[0].pending, undefined);
+  // In the group currency after a change: the table it was converted by stays while the day does.
+  g.expenses[0] = { ...g.expenses[0], currency: 'EUR', amount: 2000, rate: 1, base: 2000, rateDate: '2026-12-04' };
+  save({ id: 'exedit0001', title: 'Y', amount: 2000, currency: 'EUR', rate: 1, date: '2026-12-05' });
+  assert.equal(g.expenses[0].rateDate, '2026-12-04');
+  save({ id: 'exedit0001', amount: 2000, currency: 'EUR', rate: 1, date: '2026-12-06' });
+  assert.equal(g.expenses[0].rateDate, undefined);
+});

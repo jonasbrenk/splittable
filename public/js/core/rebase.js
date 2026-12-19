@@ -50,9 +50,11 @@ const payment = (e, base, to) => ({
 
 /**
  * The group's entries booked in `to`. `rates`: { date: { CUR: units of `to` per 1 CUR } } for every pair from
- * ratesNeeded. Entries keep their order, ids, amounts, currencies, dates and people. Throws when a rate is missing.
+ * ratesNeeded. `tables`: { date: date of the table used } where that day's own table was not out yet (today's, or a
+ * future date): such an entry keeps counting by that table from then on (rateDate), so no later change drifts.
+ * Entries keep their order, ids, amounts, currencies, dates and people. Throws when a rate is missing.
  */
-export function rebase(g, to, rates) {
+export function rebase(g, to, rates, tables = {}) {
   const out = [];
   const bal = Object.fromEntries(g.members.map((m) => [m.id, 0]));
   const add = (e, sign = 1) => {
@@ -60,8 +62,11 @@ export function rebase(g, to, rates) {
     for (const [id, c] of Object.entries(e.shares)) bal[id] = (bal[id] ?? 0) - sign * c;
   };
   // In the order they were entered: the balances as they were when a payment was made.
-  for (const { pending, ...e } of g.expenses) {
-    const rate = rateOf(rates, day(e), e.currency, to);
+  for (const { pending, ...raw } of g.expenses) {
+    const when = day(raw); // as asked for in ratesNeeded
+    // Converted with another day's table (its own not out yet): counts by that one from now on.
+    const e = raw.currency !== to && !raw.rateDate && tables[when] ? { ...raw, rateDate: tables[when] } : raw;
+    const rate = rateOf(rates, when, e.currency, to);
     let n;
     if (e.type === 'expense') {
       const b = buildExpense({ ...e, rate }, to);
@@ -74,7 +79,7 @@ export function rebase(g, to, rates) {
         if (e.full && open) base = open;
         else if (e.currency !== to) {
           // Paid in another currency: rates moved between the debt and the payment.
-          const near = Math.max(Math.round(base * NEAR), Math.round(NEAR_EUR * rateOf(rates, day(e), 'EUR', to)));
+          const near = Math.max(Math.round(base * NEAR), Math.round(NEAR_EUR * rateOf(rates, when, 'EUR', to)));
           const settled = [open, -bal[e.paidBy], bal[recv]].filter((c) => c > 0); // never to 0: a payment was made
           const best = settled.sort((a, b) => Math.abs(a - base) - Math.abs(b - base))[0];
           if (best !== undefined && Math.abs(best - base) <= near) base = best;

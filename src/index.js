@@ -202,7 +202,8 @@ async function api(request, env, ctx, path) {
         if (op?.type !== 'group.currency' || typeof op.to !== 'string') continue;
         const r = await ratesInto(new URL(request.url).origin, ctx, op.to, op.rates);
         if (!r) throw new HttpError(503, 'Kurse gerade nicht verfügbar');
-        op.rates = r;
+        op.rates = r.rates;
+        op.tables = r.tables;
       }
       const r = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');

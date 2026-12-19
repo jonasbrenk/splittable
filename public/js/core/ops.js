@@ -153,14 +153,17 @@ export function apply(g, op, actor, strict = false) {
       return;
     }
     case 'group.currency': {
-      // Every entry booked again in `to` from its own amount at the rate of its own date (see rebase.js). The server
-      // puts in the rates itself (index.js); `from` makes sure nobody changed the currency in the meantime.
+      // Every entry booked again in `to` from its own amount at the rate of its day (see rebase.js). The server puts in
+      // the rates itself, and `tables` where a day's table was not out yet (index.js); `from` makes sure nobody changed
+      // the currency in the meantime.
       need(op.from === g.currency, 'currency changed');
       need(KNOWN_CURRENCIES.includes(op.to) && op.to !== g.currency, 'currency');
       need(op.rates && typeof op.rates === 'object', 'rates');
+      const tables = op.tables ?? {};
+      need(typeof tables === 'object' && Object.entries(tables).every(([k, v]) => DATE.test(k) && DATE.test(v)), 'tables');
       let expenses;
       try {
-        expenses = rebase(g, op.to, op.rates);
+        expenses = rebase(g, op.to, op.rates, tables);
       } catch {
         fail('rates');
       }
@@ -192,7 +195,10 @@ export function apply(g, op, actor, strict = false) {
       const i = g.expenses.findIndex((e) => e.id === built.id);
       if (i >= 0) {
         need(g.expenses[i].type === 'expense', 'type');
-        g.expenses[i] = { ...g.expenses[i], ...built, deleted: g.expenses[i].deleted, updatedAt: op.at };
+        const { rateDate, pending, ...old } = g.expenses[i];
+        // The table it counts by (rebase.js) stays while its day does, also in the group currency (no rate of its own).
+        const keep = !built.rateDate && rateDate && built.currency === g.currency && built.date === old.date ? { rateDate } : {};
+        g.expenses[i] = { ...old, ...built, ...keep, deleted: old.deleted, updatedAt: op.at };
         log(g, op, actor, 'edit', built.id);
       } else {
         g.expenses.push({ ...built, createdAt: op.at, createdBy: actor });
