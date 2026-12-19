@@ -9,7 +9,8 @@ const SOURCES = [
 async function fetchRates(date) {
   for (const url of SOURCES) {
     try {
-      const r = await fetch(url(date), { cf: { cacheTtl: 3600 } });
+      // Not found (a day not published yet) is never cached; `latest` only briefly (it moves on every day).
+      const r = await fetch(url(date), { cf: { cacheTtlByStatus: { '200-299': date === 'latest' ? 300 : 3600, '400-599': 0 } } });
       if (!r.ok) continue;
       const data = await r.json();
       if (!data?.eur?.pen) continue;
@@ -39,12 +40,15 @@ async function cached(origin, ctx, day) {
   const hit = await cache.match(key);
   if (hit) return hit;
 
-  const data = (await fetchRates(date)) ?? (date !== 'latest' ? await fetchRates('latest') : null);
+  // For today: today's own table as soon as it is published (`latest` can lag behind by hours), else the newest.
+  const data = (await fetchRates(date === 'latest' ? today : date)) ?? (await fetchRates('latest'));
   if (!data) return new Response(JSON.stringify({ error: 'unavailable' }), { status: 503, headers: { 'content-type': 'application/json' } });
+  // A table of the day asked for never changes. Another one (today's not out yet) is asked for again in 10 minutes.
+  const own = data.date === (date === 'latest' ? today : date);
   const res = new Response(JSON.stringify(data), {
     headers: {
       'content-type': 'application/json',
-      'cache-control': date === 'latest' ? 'public, max-age=21600' : 'public, max-age=2592000, immutable',
+      'cache-control': !own ? 'public, max-age=600' : date === 'latest' ? 'public, max-age=86400' : 'public, max-age=2592000, immutable',
     },
   });
   ctx.waitUntil(cache.put(key, res.clone()));

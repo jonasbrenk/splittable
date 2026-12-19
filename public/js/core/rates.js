@@ -19,21 +19,23 @@ function saved() {
 }
 
 async function table(date, strict = false) {
-  if (memory.has(date)) return memory.get(date);
+  // A table for another day than asked (today's not published yet) is asked for again after 10 minutes.
+  const m = memory.get(date);
+  if (m && (m.date === date || Date.now() - m.at < 600_000)) return m;
   const all = saved();
   try {
     const res = await fetch(`/api/rates?date=${date}`);
     if (!res.ok) throw new Error();
     const { date: day, eur } = await res.json();
     const t = { date: day ?? date, eur };
-    memory.set(date, t);
+    memory.set(date, { ...t, at: Date.now() });
     // Keep the latest table plus a few dates.
     const keep = Object.fromEntries([...Object.entries(all).filter(([k]) => k !== date).slice(-4), [date, t]]);
     localStorage.setItem(KEY, JSON.stringify(keep));
     return t;
   } catch {
     // Offline: same date if known, else (unless `strict`) the most recent table we have.
-    return all[date] ?? (strict ? null : newest(all) ?? null);
+    return m ?? all[date] ?? (strict ? null : newest(all) ?? null);
   }
 }
 

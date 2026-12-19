@@ -311,3 +311,39 @@ test('the server notes which table an entry of today was booked with', async () 
     Object.assign(globalThis, saved);
   }
 });
+
+test('the server keeps the rate the app booked with when that table gives it, else puts in its own', async () => {
+  const { fillRates } = await import('../src/rates.js');
+  const saved = { caches: globalThis.caches, fetch: globalThis.fetch };
+  const asked = [];
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    const d = String(url).match(/@(\d{4}-\d{2}-\d{2})\//)?.[1] ?? '2026-12-14';
+    return new Response(JSON.stringify({ date: d, eur: { pen: d === '2026-12-14' ? 4 : 5, eur: 1 } }));
+  };
+  const ctx = { waitUntil() {} };
+  try {
+    // Booked offline on the 15th with the 14th's table: kept.
+    const own = { type: 'expense.save', ccy: 'EUR', input: { currency: 'PEN', date: '2026-12-15', rate: 0.25, rateDate: '2026-12-14' } };
+    await fillRates('https://app.test', ctx, own);
+    assert.equal(own.input.rate, 0.25);
+    assert.equal(own.input.rateDate, '2026-12-14');
+    // A rate no table gives (typed in, made up): replaced by the one of its day.
+    const fake = { type: 'expense.save', ccy: 'EUR', input: { currency: 'PEN', date: '2026-12-15', rate: 0.5, rateDate: '2026-12-14' } };
+    await fillRates('https://app.test', ctx, fake);
+    assert.equal(fake.input.rate, 0.2);
+    assert.equal(fake.input.rateDate, undefined);
+    // A table more than a week older than the entry does not count.
+    const old = { type: 'expense.save', ccy: 'EUR', input: { currency: 'PEN', date: '2026-12-25', rate: 0.25, rateDate: '2026-12-14' } };
+    await fillRates('https://app.test', ctx, old);
+    assert.equal(old.input.rate, 0.2);
+    // Today: today's own table is asked for first, not only `latest`.
+    asked.length = 0;
+    const today = new Date().toISOString().slice(0, 10);
+    await fillRates('https://app.test', ctx, { type: 'expense.save', ccy: 'EUR', input: { currency: 'PEN', date: today } });
+    assert.match(asked[0], new RegExp(`@${today}/`));
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

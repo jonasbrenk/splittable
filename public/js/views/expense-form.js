@@ -363,7 +363,12 @@ export default {
         category: d.category ?? 'other',
         amount: v.amount,
         currency: d.currency,
-        rate: d.currency === g.currency ? 1 : null, // the server puts in the rate of the day
+        // In another currency: the rate it was booked with when currency and date stay, else a new one (store.js).
+        ...(d.currency === g.currency
+          ? { rate: 1 }
+          : existing && existing.currency === d.currency && existing.date === d.date && !existing.pending
+            ? { rate: existing.rate, ...(existing.rateDate ? { rateDate: existing.rateDate } : {}) }
+            : { rate: null }),
         date: d.date,
         paidBy: d.paidBy,
         split: v.split,

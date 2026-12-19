@@ -5,7 +5,7 @@ import { api, ApiError } from './api.js';
 import { db } from './db.js';
 import { applyAll, newGroup } from './core/ops.js';
 import { uid } from './core/expense.js';
-import { latestRate } from './core/rates.js';
+import { latestRate, bookedRate } from './core/rates.js';
 
 const subs = new Set();
 let user = null;
@@ -50,7 +50,24 @@ function estimated(op, currency) {
   return op;
 }
 
+/**
+ * An entry in another currency gets its rate right away from a table on hand (offline too): the server keeps it when
+ * that table gives it (src/rates.js fillRates), so the balance shown at once is the final one.
+ */
+function book(op) {
+  const fill = (i) => {
+    if (!i?.currency || i.currency === op.ccy || i.rate != null || !i.date) return i;
+    const b = bookedRate(i.currency, op.ccy, i.date);
+    return b ? { ...i, ...b } : i;
+  };
+  if (!op.ccy) return op;
+  if (op.type === 'expense.save' || op.type === 'payment.add') return { ...op, input: fill(op.input) };
+  if (op.type === 'import' && Array.isArray(op.entries)) return { ...op, entries: op.entries.map((x) => ({ ...x, input: fill(x.input) })) };
+  return op;
+}
+
 function queue(gid, op) {
+  op = book(op);
   outbox.push({ id: op.id, gid, kind: 'op', op: { ...op, at: now() } });
   changed();
   sync();
