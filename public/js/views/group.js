@@ -90,8 +90,8 @@ function summary(g, me) {
         ? html`<ul class="g-summary-list">
             ${mine.map((t) =>
               t.from === me
-                ? html`<li>Du schuldest ${name(t.to)} <b class="neg">${formatMoney(t.amount, g.currency)}</b></li>`
-                : html`<li>${name(t.from)} schuldet dir <b class="pos">${formatMoney(t.amount, g.currency)}</b></li>`,
+                ? html`<li>Du schuldest ${name(t.to)} <b class="neg" data-count="${t.amount}" data-cur="${g.currency}" data-key="g-${g.id}-${t.from}-${t.to}">${formatMoney(t.amount, g.currency)}</b></li>`
+                : html`<li>${name(t.from)} schuldet dir <b class="pos" data-count="${t.amount}" data-cur="${g.currency}" data-key="g-${g.id}-${t.from}-${t.to}">${formatMoney(t.amount, g.currency)}</b></li>`,
             )}
           </ul>`
         : ''}

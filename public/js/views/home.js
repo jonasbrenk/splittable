@@ -108,6 +108,9 @@ function wireInvitations(root) {
   }
 }
 
+// The amount of a debt rolls when it changes (countUp).
+const roll = (g, t) => html` data-count="${t.amount}" data-cur="${g.currency}" data-key="card-${g.id}-${t.from}-${t.to}"`;
+
 function card(g) {
   const b = myBalance(g);
   const active = g.members.filter((m) => !m.archived).length;
@@ -116,8 +119,8 @@ function card(g) {
   const mine = me ? transfers(g).filter((t) => t.from === me || t.to === me) : [];
   const lines = mine.slice(0, 3).map((t) =>
     t.from === me
-      ? html`<li>Du schuldest ${shortName(g, t.to)} <b class="neg">${formatMoney(t.amount, g.currency)}</b></li>`
-      : html`<li>${shortName(g, t.from)} schuldet dir <b class="pos">${formatMoney(t.amount, g.currency)}</b></li>`,
+      ? html`<li>Du schuldest ${shortName(g, t.to)} <b class="neg"${roll(g, t)}>${formatMoney(t.amount, g.currency)}</b></li>`
+      : html`<li>${shortName(g, t.from)} schuldet dir <b class="pos"${roll(g, t)}>${formatMoney(t.amount, g.currency)}</b></li>`,
   );
   if (mine.length > 3) lines.push(html`<li>und ${mine.length - 3} weitere</li>`);
   return html`
@@ -127,7 +130,7 @@ function card(g) {
         <span class="group-card-name">${g.name}</span>
         <span class="sub">${active === 1 ? '1 Person' : `${active} Personen`}</span>
       </span>
-      <span class="group-card-bal row-end">${owed(b, g.currency)}</span>
+      <span class="group-card-bal row-end">${owed(b, g.currency, true, `card-${g.id}`)}</span>
       ${lines.length ? html`<ul class="group-card-debts">${lines}</ul>` : ''}
     </a>`;
 }

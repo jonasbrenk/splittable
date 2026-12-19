@@ -50,11 +50,12 @@ export function owedLabel(cents, you = true) {
   return cents > 0 ? 'bekommt' : 'schuldet';
 }
 
-/** Stacked label + amount for row ends, coloured, never signed. */
-export function owed(cents, currency, you = true) {
+/** Stacked label + amount for row ends, coloured, never signed. With `key`: the amount rolls when it changes (countUp). */
+export function owed(cents, currency, you = true, key = null) {
   if (cents === 0) return html`<span class="sub">ausgeglichen</span>`;
   const tone = cents > 0 ? 'pos' : 'neg';
-  return html`<span class="eff-label ${tone}">${owedLabel(cents, you)}</span><span class="amt ${tone}">${money(cents, currency)}</span>`;
+  const count = key ? html` data-count="${Math.abs(cents)}" data-cur="${currency}" data-key="${key}"` : '';
+  return html`<span class="eff-label ${tone}">${owedLabel(cents, you)}</span><span class="amt ${tone}"${count}>${money(cents, currency)}</span>`;
 }
 
 /** Inline: "du bekommst 7,50 PEN" with the amount coloured. */
