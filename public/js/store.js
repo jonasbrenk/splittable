@@ -5,6 +5,7 @@ import { api, ApiError } from './api.js';
 import { db } from './db.js';
 import { applyAll, newGroup } from './core/ops.js';
 import { uid } from './core/expense.js';
+import { latestRate } from './core/rates.js';
 
 const subs = new Set();
 let user = null;
@@ -30,10 +31,23 @@ function view(gid) {
   if (!views.has(gid)) {
     const base = server[gid];
     if (!base) return null;
-    const ops = outbox.filter((o) => o.gid === gid && o.kind === 'op').map((o) => o.op);
+    const ops = outbox.filter((o) => o.gid === gid && o.kind === 'op').map((o) => estimated(o.op, base.currency));
     views.set(gid, ops.length ? applyAll(base, ops, base.me) : base);
   }
   return views.get(gid);
+}
+
+/**
+ * Until the server puts in the rate of the day, an entry in another currency counts at the newest rate on hand (else it
+ * would count 0 and the balance would only move once the server answered). Only for the local view: the op is sent
+ * without it.
+ */
+function estimated(op, currency) {
+  const to = op.ccy ?? currency;
+  const fill = (i) => (i?.currency && i.currency !== to && i.rate == null && i.base == null ? { ...i, rate: latestRate(i.currency, to) } : i);
+  if (op.type === 'expense.save' || op.type === 'payment.add') return { ...op, input: fill(op.input) };
+  if (op.type === 'import' && Array.isArray(op.entries)) return { ...op, entries: op.entries.map((x) => ({ ...x, input: fill(x?.input) })) };
+  return op;
 }
 
 function queue(gid, op) {
@@ -50,9 +64,14 @@ function setOnline(v) {
 }
 
 /** Sends the outbox, then pulls groups that changed elsewhere. One run at a time. */
+let again = false; // something was queued while a sync ran (maybe after its flush): one more run
 function sync() {
   if (!user) return Promise.resolve();
-  syncing ??= (async () => {
+  if (syncing) {
+    again = true;
+    return syncing;
+  }
+  syncing = (async () => {
     try {
       await flush();
       await pull();
@@ -62,6 +81,9 @@ function sync() {
       else if (!(err instanceof ApiError)) setOnline(false);
     } finally {
       syncing = null;
+      const more = again && outbox.length > 0 && online;
+      again = false;
+      if (more) sync();
     }
   })();
   return syncing;
