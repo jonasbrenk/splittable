@@ -278,3 +278,36 @@ test('an entry made offline before someone changed the currency is booked in the
   assert.equal(g.expenses.at(-1).base, 500);
   assert.equal(g.expenses.at(-1).full, true);
 });
+
+test('an entry made on its own day counts by the table it was booked with, also after changing back and forth', () => {
+  // Booked on the 3rd with the newest table then (the 2nd's); the 3rd's own table, published later, differs.
+  const later = { '2026-12-02': { PEN: 0.2 }, '2026-12-03': { PEN: 0.1 } };
+  const g = group('EUR');
+  apply(g, { id: id('op'), at, type: 'expense.save', input: { id: id('ex'), title: 'X', category: 'food', amount: 10000, currency: 'PEN', rate: 0.2, rateDate: '2026-12-02', date: '2026-12-03', paidBy: A, split: { mode: 'equal', values: { [A]: 1, [B]: 1 } } } }, A, true);
+  const before = balances(g);
+  assert.deepEqual(before, { [A]: 1000, [B]: -1000 });
+  assert.deepEqual(ratesNeeded(g, 'USD'), { '2026-12-02': ['PEN'] });
+  change(g, 'PEN', { '2026-12-02': {} });
+  change(g, 'EUR', later);
+  assert.deepEqual(balances(g), before);
+  assert.equal(g.expenses[0].rateDate, '2026-12-02');
+});
+
+test('the server notes which table an entry of today was booked with', async () => {
+  const { fillRates } = await import('../src/rates.js');
+  const saved = { caches: globalThis.caches, fetch: globalThis.fetch };
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  globalThis.fetch = async () => new Response(JSON.stringify({ date: '2026-12-02', eur: { pen: 5, eur: 1, usd: 1.1 } }));
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const op = { type: 'expense.save', ccy: 'EUR', input: { currency: 'PEN', date: today, rateDate: '2020-01-01' } };
+    assert.equal(await fillRates('https://app.test', { waitUntil() {} }, op), true);
+    assert.equal(op.input.rate, 0.2);
+    assert.equal(op.input.rateDate, '2026-12-02');
+    const own = { type: 'expense.save', ccy: 'PEN', input: { currency: 'PEN', date: today, rateDate: '2020-01-01' } };
+    await fillRates('https://app.test', { waitUntil() {} }, own);
+    assert.equal(own.input.rateDate, undefined); // in the group currency: no table at all
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

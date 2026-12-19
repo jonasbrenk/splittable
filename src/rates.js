@@ -99,14 +99,20 @@ export async function fillRates(origin, ctx, op) {
   const inputs = op.type === 'expense.save' || op.type === 'payment.add' ? [op.input] : op.type === 'import' && Array.isArray(op.entries) ? op.entries.map((x) => x?.input) : [];
   const tables = new Map();
   for (const i of inputs) {
-    if (!i || typeof i.currency !== 'string' || i.currency === to || typeof i.date !== 'string') continue;
+    if (!i || typeof i !== 'object') continue;
+    delete i.rateDate;
+    if (typeof i.currency !== 'string' || i.currency === to || typeof i.date !== 'string') continue;
     if (!tables.has(i.date)) {
       const res = await cached(origin, ctx, i.date);
       if (!res.ok) return false;
-      tables.set(i.date, (await res.json()).eur);
+      tables.set(i.date, await res.json());
     }
-    const eur = tables.get(i.date);
-    if (eur[i.currency] && eur[to]) i.rate = Number((eur[to] / eur[i.currency]).toPrecision(6));
+    const { date, eur } = tables.get(i.date);
+    if (!eur[i.currency] || !eur[to]) continue;
+    i.rate = Number((eur[to] / eur[i.currency]).toPrecision(6));
+    // Today's entries get the newest table there is (often yesterday's): which one, so that a change of group currency
+    // later uses the very same table (rebase.js), not the one published for the entry's date afterwards.
+    if (date !== i.date) i.rateDate = date;
   }
   return true;
 }

@@ -2,7 +2,8 @@
 //
 // The result depends only on the entries themselves (amount, currency, date, order, people) and the new currency,
 // never on what the group was booked in before: changing back and forth always gives exactly the same amounts.
-// - Every expense and payment counts at the rate of its own date.
+// - Every expense and payment counts at the rate table it was booked with: the one of its date, or for an entry made
+//   on its own day the newest one then (`rateDate`, see src/rates.js), so later tables never change it.
 // - A payment that settled a debt still settles it: one made with "alles ausgeglichen" (`full`) pays exactly the
 //   open amount between the two; one in another currency than the new one that comes within 3 % (at least 0,50 €)
 //   of what the payer owed, the receiver was owed, or the open amount between the two, counts as exactly that
@@ -15,6 +16,9 @@ import { balances, transfers } from './balances.js';
 const NEAR = 0.03; // share of the payment
 const NEAR_EUR = 50; // cents, at least
 
+// The rate table an entry counts by: the one it was booked with (for today's entries often an older one, rateDate).
+const day = (e) => e.rateDate ?? e.date;
+
 /** Currencies per date whose rate into `to` a change needs: { 'YYYY-MM-DD': ['PEN', …] }. */
 export function ratesNeeded(g, to) {
   const out = {};
@@ -23,8 +27,8 @@ export function ratesNeeded(g, to) {
     if (!list.includes(cur)) list.push(cur);
   };
   for (const e of g.expenses) {
-    if (e.currency !== to) add(e.date, e.currency);
-    if (e.type === 'payment' && to !== 'EUR') add(e.date, 'EUR'); // for the 0,50 €
+    if (e.currency !== to) add(day(e), e.currency);
+    if (e.type === 'payment' && to !== 'EUR') add(day(e), 'EUR'); // for the 0,50 €
   }
   return out;
 }
@@ -57,7 +61,7 @@ export function rebase(g, to, rates) {
   };
   // In the order they were entered: the balances as they were when a payment was made.
   for (const { pending, ...e } of g.expenses) {
-    const rate = rateOf(rates, e.date, e.currency, to);
+    const rate = rateOf(rates, day(e), e.currency, to);
     let n;
     if (e.type === 'expense') {
       const b = buildExpense({ ...e, rate }, to);
@@ -70,7 +74,7 @@ export function rebase(g, to, rates) {
         if (e.full && open) base = open;
         else if (e.currency !== to) {
           // Paid in another currency: rates moved between the debt and the payment.
-          const near = Math.max(Math.round(base * NEAR), Math.round(NEAR_EUR * rateOf(rates, e.date, 'EUR', to)));
+          const near = Math.max(Math.round(base * NEAR), Math.round(NEAR_EUR * rateOf(rates, day(e), 'EUR', to)));
           const settled = [open, -bal[e.paidBy], bal[recv]].filter((c) => c > 0); // never to 0: a payment was made
           const best = settled.sort((a, b) => Math.abs(a - base) - Math.abs(b - base))[0];
           if (best !== undefined && Math.abs(best - base) <= near) base = best;

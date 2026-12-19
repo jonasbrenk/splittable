@@ -64,6 +64,7 @@ function expenseInput(g, i, strict) {
   need(KNOWN_CURRENCIES.includes(i.currency), 'currency');
   need(DATE.test(i.date), 'date');
   const rate = rateFor(g, i.currency, i.rate, strict);
+  need(i.rateDate === undefined || DATE.test(i.rateDate), 'rateDate');
   member(g, i.paidBy);
   const s = i.split;
   need(s && ['equal', 'exact', 'percent', 'shares'].includes(s.mode) && s.values && typeof s.values === 'object', 'split');
@@ -81,6 +82,7 @@ function expenseInput(g, i, strict) {
     currency: i.currency,
     rate,
     date: i.date,
+    ...(i.rateDate ? { rateDate: i.rateDate } : {}),
     paidBy: i.paidBy,
     split: { mode: s.mode, values: s.values },
     note: typeof i.note === 'string' ? i.note.slice(0, 1000) : '',
@@ -114,7 +116,8 @@ function paymentInput(g, i, strict) {
     else need(Math.abs(base - amount * rate) <= amount * rate * 0.25 + rate + 1, 'base');
   }
   // `full`: paid as the whole open amount ("alles ausgeglichen"); a change of currency keeps it settled (rebase.js).
-  return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date, full: i.full === true }, g.currency);
+  need(i.rateDate === undefined || DATE.test(i.rateDate), 'rateDate');
+  return buildPayment({ id: i.id, from: i.from, to: i.to, amount, currency, rate, base, date: i.date, rateDate: i.rateDate, full: i.full === true }, g.currency);
 }
 
 /**
