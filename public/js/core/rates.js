@@ -1,12 +1,18 @@
-// Exchange rates from our Worker (daily, 150+ currencies). The last answers are kept for offline use.
-// Returns units of `to` per 1 unit of `from` (6 significant digits), or null if unknown (then it is typed in).
+// Exchange rates from our Worker (daily, 150+ currencies). The last tables are kept on the device for offline use.
+// A table: { date, eur } with `date` the day it is for (asked for today, it may be yesterday's: the newest published).
+// Rates are units of `to` per 1 unit of `from` (6 significant digits), computed exactly like the server does.
 
 const KEY = 'sf-rates';
-const memory = new Map();
+const memory = new Map(); // asked-for date → table
 
+const local = () => new Date().toLocaleDateString('sv-SE');
+const rate = (eur, from, to) => (eur?.[from] && eur?.[to] ? Number((eur[to] / eur[from]).toPrecision(6)) : null);
+
+/** Saved tables by asked-for date (older saves without their own date are left out). */
 function saved() {
   try {
-    return JSON.parse(localStorage.getItem(KEY)) ?? {};
+    const all = JSON.parse(localStorage.getItem(KEY)) ?? {};
+    return Object.fromEntries(Object.entries(all).filter(([, t]) => t?.eur && typeof t.date === 'string'));
   } catch {
     return {};
   }
@@ -18,33 +24,34 @@ async function table(date, strict = false) {
   try {
     const res = await fetch(`/api/rates?date=${date}`);
     if (!res.ok) throw new Error();
-    const { eur } = await res.json();
-    memory.set(date, eur);
+    const { date: day, eur } = await res.json();
+    const t = { date: day ?? date, eur };
+    memory.set(date, t);
     // Keep the latest table plus a few dates.
-    const keep = Object.fromEntries([...Object.entries(all).filter(([k]) => k !== date).slice(-4), [date, eur]]);
+    const keep = Object.fromEntries([...Object.entries(all).filter(([k]) => k !== date).slice(-4), [date, t]]);
     localStorage.setItem(KEY, JSON.stringify(keep));
-    return eur;
+    return t;
   } catch {
     // Offline: same date if known, else (unless `strict`) the most recent table we have.
-    return all[date] ?? (strict ? null : Object.values(all).at(-1) ?? null);
+    return all[date] ?? (strict ? null : newest(all) ?? null);
   }
 }
 
-export async function getRate(from, to, date = new Date().toLocaleDateString('sv-SE')) {
+const newest = (all) => Object.entries(all).sort(([a], [b]) => a.localeCompare(b)).at(-1)?.[1];
+
+export async function getRate(from, to, date = local()) {
   if (from === to) return 1;
-  const eur = await table(date);
-  if (!eur?.[from] || !eur?.[to]) return null;
-  return Number((eur[to] / eur[from]).toPrecision(6));
+  return rate((await table(date))?.eur, from, to);
 }
 
-// ---- today's rate, synchronously (to suggest the open amount in another currency) ----
+// ---- synchronously, from the tables on hand ----
 
 let fetchedAt = 0;
 /** Fetches today's table at most every 10 minutes. */
 function refreshToday() {
   if (Date.now() - fetchedAt < 600_000) return;
   fetchedAt = Date.now();
-  table(new Date().toLocaleDateString('sv-SE'));
+  table(local()).catch(() => {});
 }
 
 /**
@@ -54,10 +61,24 @@ function refreshToday() {
 export function latestRate(from, to) {
   if (from === to) return 1;
   refreshToday();
-  const date = new Date().toLocaleDateString('sv-SE');
-  const eur = memory.get(date) ?? Object.entries(saved()).sort(([a], [b]) => a.localeCompare(b)).at(-1)?.[1];
-  if (!eur?.[from] || !eur?.[to]) return null;
-  return Number((eur[to] / eur[from]).toPrecision(6));
+  return rate((memory.get(local()) ?? newest(saved()))?.eur, from, to);
+}
+
+const weekBefore = (date) => new Date(Date.parse(`${date}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The rate an entry of `date` is booked with, from a table on hand (works offline): { rate, rateDate }, or null when
+ * there is none fit (then the server puts it in). An entry of today or yesterday takes the newest table up to its date
+ * (at most a week older); an older one only its own day's. The server checks it against that very table
+ * (src/rates.js fillRates), so the balance shown at once is the final one.
+ */
+export function bookedRate(from, to, date) {
+  const tables = [...Object.values(saved()), ...memory.values()].filter((t) => t.date <= date && t.date >= weekBefore(date));
+  const own = tables.find((t) => t.date === date);
+  const recent = date >= new Date(Date.now() - 86_400_000).toLocaleDateString('sv-SE');
+  const t = own ?? (recent ? tables.sort((a, b) => b.date.localeCompare(a.date))[0] : null);
+  const r = rate(t?.eur, from, to);
+  return r ? { rate: r, rateDate: t.date } : null;
 }
 
 /**
@@ -69,11 +90,11 @@ export async function ratesFor(needed, to) {
   const dates = Object.entries(needed);
   const tables = await Promise.all(dates.map(([date]) => table(date, true)));
   for (const [i, [date, list]] of dates.entries()) {
-    const eur = tables[i];
     out[date] = {};
     for (const cur of list) {
-      if (!eur?.[cur] || !eur?.[to]) return null;
-      out[date][cur] = Number((eur[to] / eur[cur]).toPrecision(6));
+      const r = rate(tables[i]?.eur, cur, to);
+      if (!r) return null;
+      out[date][cur] = r;
     }
   }
   return out;

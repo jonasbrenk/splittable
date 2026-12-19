@@ -24,6 +24,10 @@ async function fetchRates(date) {
   return null;
 }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const weekBefore = (date) => new Date(Date.parse(`${date}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+const rate = (eur, from, to) => (eur?.[from] && eur?.[to] ? Number((eur[to] / eur[from]).toPrecision(6)) : null);
+
 /** The rate table of a date (missing or future: latest), as served by GET /api/rates; cached at the edge. */
 async function cached(origin, ctx, day) {
   const today = new Date().toISOString().slice(0, 10);
@@ -89,30 +93,48 @@ export function retarget(op, to) {
 }
 
 /**
- * Puts the rate of its day into every entry of an op in another currency than the group's (`op.ccy`, which the op is
- * refused without matching, see ops.js): typed-in or stale rates from the app never count. False when a table is
- * unavailable (the app sends the op again later). Ops without `ccy` (older apps) keep their rate.
+ * Makes sure every entry of an op in another currency than the group's (`op.ccy`, which the op is refused without
+ * matching, see ops.js) has a rate from one of our tables: the app's own when a real table gives it, else the one of
+ * its day. Typed-in or made-up rates never count. False when a table is unavailable (the app sends the op again
+ * later). Ops without `ccy` (older apps) keep their rate.
  */
 export async function fillRates(origin, ctx, op) {
   const to = op?.ccy;
   if (typeof to !== 'string') return true;
   const inputs = op.type === 'expense.save' || op.type === 'payment.add' ? [op.input] : op.type === 'import' && Array.isArray(op.entries) ? op.entries.map((x) => x?.input) : [];
   const tables = new Map();
+  const table = async (date) => {
+    if (!tables.has(date)) {
+      const res = await cached(origin, ctx, date);
+      tables.set(date, res.ok ? await res.json() : null);
+    }
+    return tables.get(date);
+  };
   for (const i of inputs) {
     if (!i || typeof i !== 'object') continue;
+    const claimed = typeof i.rate === 'number' ? (i.rateDate ?? i.date) : null;
     delete i.rateDate;
-    if (typeof i.currency !== 'string' || i.currency === to || typeof i.date !== 'string') continue;
-    if (!tables.has(i.date)) {
-      const res = await cached(origin, ctx, i.date);
-      if (!res.ok) return false;
-      tables.set(i.date, await res.json());
+    if (typeof i.currency !== 'string' || i.currency === to || typeof i.date !== 'string' || !DAY.test(i.date)) continue;
+    // Booked by the app with a table it had (also offline, see public/js/core/rates.js bookedRate): kept when that
+    // very table gives this rate and is at most a week older than the entry. So the balance shown at once stays.
+    if (typeof claimed === 'string' && DAY.test(claimed) && claimed <= i.date && claimed >= weekBefore(i.date)) {
+      const t = await table(claimed);
+      if (!t) return false;
+      if (t.date === claimed && rate(t.eur, i.currency, to) === i.rate) {
+        if (claimed !== i.date) i.rateDate = claimed;
+        continue;
+      }
     }
-    const { date, eur } = tables.get(i.date);
-    if (!eur[i.currency] || !eur[to]) continue;
-    i.rate = Number((eur[to] / eur[i.currency]).toPrecision(6));
-    // Today's entries get the newest table there is (often yesterday's): which one, so that a change of group currency
-    // later uses the very same table (rebase.js), not the one published for the entry's date afterwards.
-    if (date !== i.date) i.rateDate = date;
+    // Otherwise the table of its date (for today: the newest there is, often yesterday's).
+    const t = await table(i.date);
+    if (!t) return false;
+    delete i.rate;
+    const r = rate(t.eur, i.currency, to);
+    if (!r) continue;
+    i.rate = r;
+    // Which table, so that a change of group currency later uses the very same one (rebase.js), not the one published
+    // for the entry's date afterwards.
+    if (t.date !== i.date) i.rateDate = t.date;
   }
   return true;
 }
