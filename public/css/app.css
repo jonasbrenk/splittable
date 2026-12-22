@@ -664,6 +664,9 @@ a.row:active, button.row:active, .swipe-content:active { background: var(--surfa
 .row:disabled { opacity: 0.45; }
 .row.col { flex-direction: column; align-items: stretch; }
 .row.dim, .swipe-content.dim { color: var(--text-2); }
+/* Removed members still part of entries: apart, greyed avatar (settings) */
+.former .av { filter: grayscale(1); opacity: 0.55; }
+.former .row-title { color: var(--text-2); }
 .row.dim .cat, .swipe-content.dim .cat { opacity: 0.55; }
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .row-title { font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

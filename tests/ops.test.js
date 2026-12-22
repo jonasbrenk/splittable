@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply, applyAll, newGroup, OpError } from '../public/js/core/ops.js';
-import { balances, transfers } from '../public/js/core/balances.js';
+import { balances, transfers, involved } from '../public/js/core/balances.js';
 import { convertShown } from '../public/js/core/money.js';
 
 const at = '2026-11-29T10:00:00.000Z';
@@ -163,4 +163,15 @@ test('a member with an account keeps its name', () => {
   assert.throws(() => apply(g, { id: 'op00000001', at: '2026-12-18T10:00:00.000Z', type: 'member.update', memberId: 'bbbbbb', patch: { name: 'X' } }, 'aaaaaa'), OpError);
   apply(g, { id: 'op00000002', at: '2026-12-18T10:00:00.000Z', type: 'member.update', memberId: 'aaaaaa', patch: { name: 'Anna' } }, 'bbbbbb');
   assert.equal(g.members[0].name, 'Anna');
+});
+
+test('involved: who paid, owes or received in any entry, deleted ones too', () => {
+  const g = {
+    expenses: [
+      { type: 'expense', paidBy: 'a', split: { mode: 'exact', values: { a: 500, b: 500, c: 0 } }, shares: { a: 500, b: 500, c: 0 } },
+      { type: 'payment', paidBy: 'b', shares: { d: 300 } },
+      { type: 'expense', paidBy: 'a', split: { mode: 'equal', values: { e: 1 } }, shares: { e: 100 }, deleted: true },
+    ],
+  };
+  assert.deepEqual([...involved(g)].sort(), ['a', 'b', 'd', 'e']);
 });

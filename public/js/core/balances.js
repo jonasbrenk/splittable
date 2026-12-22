@@ -13,6 +13,17 @@ export function balances(group) {
   return b;
 }
 
+/** Members who paid, owe or received in any entry, deleted ones too (they can be restored). */
+export function involved(group) {
+  const ids = new Set();
+  for (const e of group.expenses) {
+    ids.add(e.paidBy);
+    if (e.type === 'payment') ids.add(Object.keys(e.shares)[0]);
+    else for (const [id, v] of Object.entries(e.split?.values ?? {})) if (v > 0) ids.add(id);
+  }
+  return ids;
+}
+
 /** Shares in the expense's own currency (base shares are rescaled for foreign currencies). */
 export function originalShares(e) {
   if (e.rate === 1) return e.shares;

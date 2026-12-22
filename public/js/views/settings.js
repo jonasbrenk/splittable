@@ -2,7 +2,7 @@
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, groupTile, owed, GROUP_COLORS } from '../ui/bits.js';
-import { balances } from '../core/balances.js';
+import { balances, involved } from '../core/balances.js';
 import { store } from '../store.js';
 import { openSheet } from '../ui/sheet.js';
 import { confirmDanger } from '../ui/confirm.js';
@@ -106,7 +106,10 @@ function memberSheet(g, m) {
             const name = await promptText({ title: 'Name', value: m.name });
             if (name) store.updateMember(g.id, m.id, { name });
           }
-          if (act === 'archive') store.updateMember(g.id, m.id, { archived: true });
+          if (act === 'archive') {
+            store.updateMember(g.id, m.id, { archived: true });
+            toast(`${m.name} entfernt`);
+          }
           if (act === 'restore') store.updateMember(g.id, m.id, { archived: false });
         }),
       );
@@ -174,7 +177,10 @@ export default {
     if (!g) return notFound;
     const me = store.me(g.id);
     const bal = balances(g);
-    const members = [...g.members].sort((a, b) => a.archived - b.archived);
+    // Removed: kept (apart) only who is part of an entry; whoever never was is simply gone.
+    const part = involved(g);
+    const members = g.members.filter((m) => !m.archived);
+    const former = g.members.filter((m) => m.archived && part.has(m.id));
     const payIn = g.payCurrency || g.currency;
 
     return html`
@@ -226,7 +232,7 @@ export default {
           ${members.map(
             (m) => html`
               <li>
-                <button class="row ${m.archived ? 'dim' : ''}" data-member="${m.id}">
+                <button class="row" data-member="${m.id}">
                   ${avatar(m, 'sm')}
                   <span class="row-main"><span class="row-title">${m.name}${m.id === me ? html` <span class="tag">Du</span>` : ''}</span></span>
                   <span class="row-end">${bal[m.id] ? owed(bal[m.id], g.currency, m.id === me) : ''}</span>
@@ -236,6 +242,21 @@ export default {
           <li><button class="row accent-text" data-add>${icon('userPlus')}<span class="row-main row-title">Person hinzufügen</span></button></li>
           <li><button class="row accent-text" data-share>${icon('share')}<span class="row-main row-title">Einladungslink teilen</span></button></li>
         </ul>
+        ${former.length
+          ? html`<h3 class="section-head">Ehemalige</h3>
+            <ul class="list card former">
+              ${former.map(
+                (m) => html`
+                  <li>
+                    <button class="row" data-member="${m.id}">
+                      ${avatar(m, 'sm')}
+                      <span class="row-main"><span class="row-title">${m.name}</span><span class="sub">Entfernt · bleibt in den Ausgaben</span></span>
+                      ${icon('chevron', 'row-chevron')}
+                    </button>
+                  </li>`,
+              )}
+            </ul>`
+          : ''}
 
         <ul class="list card">
           <li><a class="row" href="/g/${g.id}/statistik">${icon('chart')}<span class="row-main row-title">Statistik</span>${icon('chevron', 'row-chevron')}</a></li>
