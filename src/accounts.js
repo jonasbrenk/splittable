@@ -127,14 +127,36 @@ export class Accounts extends DurableObject {
     return this.#user(userId);
   }
 
-  async changePassword({ userId, old, password, ip }) {
-    if (!this.#allow('login', [ip, userId])) return { error: 'limit' };
-    const row = this.sql.exec('SELECT * FROM users WHERE id = ?', userId).toArray()[0];
-    const check = await hashPassword(old, row.pw_salt, row.pw_iter);
-    if (!same(check.hash, row.pw_hash)) return { error: 'wrong' };
+  /** The account's password, counted like signing in: 'ok', 'wrong' or 'limit'. */
+  async checkPassword({ userId, password, ip }) {
+    if (!this.#allow('login', [ip, userId])) return 'limit';
+    const row = this.sql.exec('SELECT pw_hash, pw_salt, pw_iter FROM users WHERE id = ?', userId).toArray()[0];
+    const check = row && (await hashPassword(password, row.pw_salt, row.pw_iter));
+    return check && same(check.hash, row.pw_hash) ? 'ok' : 'wrong';
+  }
+
+  /** New password; every other device is signed out (whoever knew the old one). */
+  async changePassword({ userId, old, password, ip, tokenHash }) {
+    const r = await this.checkPassword({ userId, password: old, ip });
+    if (r !== 'ok') return { error: r };
     const pw = await hashPassword(password);
     this.sql.exec('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', pw.hash, pw.salt, pw.iterations, userId);
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', userId, tokenHash);
     return { ok: true };
+  }
+
+  /**
+   * Deletes the account and everything kept for it: sessions, payment details, devices for push, settings, group
+   * memberships, invitations to its address. (The groups forget it first: Group.forget.)
+   */
+  erase(userId) {
+    const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
+    if (!u) return;
+    this.ctx.storage.transactionSync(() => {
+      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
+      this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
+      this.sql.exec('DELETE FROM users WHERE id = ?', userId);
+    });
   }
 
   addMembership(userId, groupId) {

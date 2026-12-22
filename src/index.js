@@ -108,7 +108,7 @@ async function api(request, env, ctx, path) {
   if (path === '/api/auth/password' && method === 'POST') {
     const b = await body(request, 10_000);
     if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) throw new HttpError(400, 'Passwort: mindestens 8 Zeichen');
-    const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip });
+    const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip, tokenHash: s.tokenHash });
     if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'Altes Passwort falsch');
     return json({ ok: true }, { headers });
@@ -134,6 +134,19 @@ async function api(request, env, ctx, path) {
     // Every group shows it right away.
     await Promise.all((await accounts(env).groups(uid)).map((id) => group(env, id).version(uid, user)));
     return json({ user }, { headers });
+  }
+
+  if (path === '/api/me' && method === 'DELETE') {
+    // Deleting the account (with its password): groups forget it, then all that was kept for it goes.
+    const b = await body(request, 10_000);
+    const r = await accounts(env).checkPassword({ userId: uid, password: String(b.password ?? ''), ip });
+    if (r === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
+    if (r !== 'ok') throw new HttpError(401, 'Passwort falsch');
+    for (const gid of await accounts(env).groups(uid)) {
+      if ((await group(env, gid).forget(uid)) === 'deleted') await accounts(env).removeGroup(gid);
+    }
+    await accounts(env).erase(uid);
+    return json({ ok: true }, { headers: { 'set-cookie': sessionCookie('', { clear: true }) } });
   }
 
   // ---- push ----
@@ -301,7 +314,7 @@ async function api(request, env, ctx, path) {
     if (p && method === 'GET') {
       const photo = await stub.photo(uid, p[1]);
       if (!photo) throw new HttpError(404, 'Nicht gefunden');
-      return new Response(photo.data, { headers: { 'content-type': photo.mime, 'cache-control': 'private, max-age=31536000, immutable' } });
+      return new Response(photo.data, { headers: { 'content-type': photo.mime, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
     }
   }
 

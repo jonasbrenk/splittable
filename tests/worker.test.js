@@ -372,3 +372,48 @@ test('worker: storage is freed: replaced photos and deleted groups at once, expi
     Date.now = realNow;
   }
 });
+
+test('worker: deleting the account: nothing of it is kept; groups only it used go, the others keep its entries', async () => {
+  const a = await worker();
+  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
+  await a('PATCH', '/api/me', { iban: 'DE89 3704 0044 0532 0130 00' });
+  const b = await worker(a);
+  await b('POST', '/api/auth/register', { name: 'Ben', email: 'b@x.de', password: 'tester-passwort' });
+  const mk = (call, id, members, meId) => call('POST', '/api/groups', { group: { id, name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', members }, meId });
+  await mk(a, 'grpshared1', [{ id: 'anna000001', name: 'A' }, { id: 'benb000001', name: 'B' }], 'anna000001');
+  await mk(a, 'grpalone01', [{ id: 'anna000002', name: 'A' }, { id: 'nobody0001', name: 'X' }], 'anna000002');
+  const path = (await a('POST', '/api/groups/grpshared1/invite')).data.path.split('/').pop();
+  assert.equal((await b('POST', `/api/join/${path}`, { memberId: 'benb000001' })).status, 200);
+  const at = new Date().toISOString();
+  const input = { id: 'ex0000anna', title: 'X', category: 'food', amount: 1000, currency: 'EUR', rate: 1, date: '2026-12-18', paidBy: 'anna000001', split: { mode: 'equal', values: { anna000001: 1, benb000001: 1 } } };
+  await a('POST', '/api/groups/grpshared1/ops', { ops: [{ id: 'opanna0001', at, type: 'expense.save', ccy: 'EUR', input }] });
+
+  // A second device of Anna's is signed out by a new password.
+  const a2 = await worker(a);
+  await a2('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort' });
+  assert.equal((await a('POST', '/api/auth/password', { old: 'tester-passwort', password: 'neues-passwort' })).status, 200);
+  assert.equal((await a2('GET', '/api/me')).status, 401);
+  assert.equal((await a('GET', '/api/me')).status, 200);
+
+  assert.equal((await a('DELETE', '/api/me', { password: 'falsch-falsch' })).status, 401);
+  assert.equal((await a('DELETE', '/api/me', { password: 'neues-passwort' })).status, 200);
+  assert.equal((await a('GET', '/api/me')).status, 401);
+  assert.equal((await a('POST', '/api/auth/login', { email: 'a@x.de', password: 'neues-passwort' })).status, 401);
+
+  const acc = a.env.ACCOUNTS.get('global').sql;
+  const left = (t) => acc.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n;
+  assert.equal(left('users'), 1, 'only Ben');
+  assert.equal(left('user_pay'), 0);
+  assert.equal(acc.exec("SELECT COUNT(*) AS n FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.name = 'Ben'").one().n, left('sessions'));
+  assert.equal(left('memberships'), 1);
+
+  // The group only Anna used is gone; the shared one keeps her entry under her name, without account or IBAN.
+  assert.equal(a.env.GROUPS.get('grpalone01').sql.exec('SELECT COUNT(*) AS n FROM doc').one().n, 0);
+  const g = (await b('GET', '/api/groups/grpshared1')).data.group;
+  const anna = g.members.find((m) => m.id === 'anna000001');
+  assert.equal(anna.name, 'Anna');
+  assert.equal(anna.claimed, false);
+  assert.equal(anna.pay, undefined);
+  assert.equal(g.expenses.length, 1);
+  assert.equal(g.owner, 'benb000001', 'Ben now made it (may delete it)');
+});

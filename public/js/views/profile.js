@@ -90,6 +90,41 @@ function passwordSheet() {
   });
 }
 
+function deleteSheet() {
+  return openSheet({
+    title: 'Konto löschen?',
+    cancel: true,
+    body: html`<p class="sheet-text">Gruppen, die nur du nutzt, werden gelöscht. In den anderen bleiben deine Einträge.</p>
+      <form class="prompt stack">
+      <input class="vh" type="email" name="username" autocomplete="username" value="${store.loginEmail()}" tabindex="-1" aria-hidden="true">
+      <input class="field" type="password" name="password" placeholder="Passwort" autocomplete="current-password">
+      <p class="form-error" hidden></p>
+      <button class="btn danger block" type="submit">Konto löschen</button>
+    </form>`,
+    mount(node, close) {
+      const form = node.querySelector('form');
+      const error = node.querySelector('.form-error');
+      const submit = form.querySelector('[type=submit]');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        busy(submit, async () => {
+          try {
+            await store.deleteAccount(String(new FormData(form).get('password')));
+          } catch (err) {
+            error.textContent = err.status ? err.message : 'Keine Verbindung';
+            error.hidden = false;
+            return;
+          }
+          await disablePush(); // this device's subscription (the server has dropped it already)
+          pushOn = false;
+          close();
+          toast('Konto gelöscht');
+        });
+      });
+    },
+  });
+}
+
 export default {
   live: true,
   render() {
@@ -118,6 +153,7 @@ export default {
           : ''}
         <ul class="list card">
           <li><button class="row accent-text" data-logout><span class="row-main row-title">Abmelden</span></button></li>
+          <li><button class="row danger-text" data-delete-account><span class="row-main row-title">Konto löschen</span></button></li>
         </ul>
         <ul class="list card">
           ${isInstalled() ? '' : html`<li><button class="row" data-install>${icon('plus')}<span class="row-main row-title">Als App installieren</span>${icon('chevron', 'row-chevron')}</button></li>`}
@@ -136,6 +172,7 @@ export default {
     on('[data-password]', passwordSheet);
     on('[data-pay]', paySheet);
     on('[data-install]', openInstall);
+    on('[data-delete-account]', deleteSheet);
     on('[data-share-app]', (e) => busy(e.currentTarget, () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin })));
     on('[data-update]', (e) => {
       const title = e.currentTarget.querySelector('.row-title');

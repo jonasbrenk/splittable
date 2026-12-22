@@ -247,6 +247,29 @@ export class Group extends DurableObject {
   }
 
   /**
+   * The account is deleted: its link and payment details go. Its member stays with its entries (the others' records),
+   * now without an account. With no other account in the group, the whole group goes: 'deleted'.
+   */
+  async forget(userId) {
+    const id = this.#linkOf(userId);
+    if (!id) return null;
+    if (!this.sql.exec('SELECT 1 FROM links WHERE user_id != ?', userId).toArray().length) {
+      for (const ws of this.ctx.getWebSockets?.() ?? []) ws.close(1000, 'deleted');
+      await this.ctx.storage.deleteAll();
+      this.#schema();
+      return 'deleted';
+    }
+    this.sql.exec('DELETE FROM links WHERE user_id = ?', userId);
+    const d = this.#load();
+    const m = d?.g.members.find((x) => x.id === id);
+    if (m) {
+      delete m.pay;
+      this.#save(d.g, ++d.version);
+    }
+    return null;
+  }
+
+  /**
    * Leaves the group: their member stays (with their entries), as removed. Only when settled, and not who made it
    * (they delete it). Returns null, or 'forbidden' | 'owner' | 'balance'.
    */

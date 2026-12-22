@@ -349,6 +349,12 @@ export const store = {
     sync();
   },
   changePassword: (old, password) => api('/auth/password', { method: 'POST', body: { old, password } }),
+  /** Deletes the account (see the server: groups only I use go with it); this device is signed out. */
+  async deleteAccount(password) {
+    await api('/me', { method: 'DELETE', body: { password } });
+    rememberLogin(null);
+    await signedOut();
+  },
 
   // ---- reading ----
   groups: () => order.map(view).filter(Boolean),
