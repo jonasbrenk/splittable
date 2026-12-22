@@ -3,7 +3,8 @@ import { toast } from './toast.js';
 
 export async function shareLink({ title, text, url, copy = url, copied = 'Link kopiert' }) {
   try {
-    if (navigator.share) return await navigator.share({ title, text, url });
+    // The link goes inside the text: given apart, iOS "Kopieren" copies only the text (apps still show it as a link).
+    if (navigator.share) return await navigator.share(text ? { title, text: `${text}\n${url}` } : { title, url });
   } catch (err) {
     if (err?.name === 'AbortError') return; // closed by the user
   }
