@@ -170,7 +170,7 @@ async function api(request, env, ctx, path) {
     const key = /^[A-Za-z0-9_-]{16,200}$/;
     const { p256dh, auth } = b.keys ?? {};
     if (!key.test(p256dh ?? '') || !key.test(auth ?? '')) throw new HttpError(400, 'Ungültig');
-    await accounts(env).subscribe(uid, { endpoint, p256dh, auth });
+    await accounts(env).subscribe(uid, { endpoint, p256dh, auth }, s.tokenHash);
     return json({ ok: true }, { headers });
   }
 
@@ -256,8 +256,13 @@ async function api(request, env, ctx, path) {
       return json({ ok: true }, { headers });
     }
     if (rest === '/ops' && method === 'POST') {
-      const b = await body(request);
+      // Too much at once: 503, not 413 (apps up to 1.5.2 send everything they have in one go, and forget what is refused
+      // with 4xx; with 5xx they keep it, and a newer version sends it in parts).
+      const b = await body(request).catch((err) => {
+        throw err.status === 413 ? new HttpError(503, 'Zu groß') : err;
+      });
       if (!Array.isArray(b.ops)) throw new HttpError(400, 'Ungültig');
+      if (b.ops.length > 2000) throw new HttpError(503, 'Zu viel auf einmal');
       // Rates come from here, not from the app (the same tables, see rates.js): of every entry's day, and for a
       // change of group currency.
       let cur = (await stub.get(uid))?.currency;

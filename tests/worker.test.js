@@ -594,3 +594,41 @@ test('worker: invitations by e-mail are off: none sent, open ones neither shown 
   assert.equal((await d('POST', `/api/join/${inv.token}`, { name: 'Dora', newId: 'dora000001' })).status, 404);
   assert.equal((await d('POST', `/api/join/${await newLink()}`, { name: 'Dora', newId: 'dora000001' })).status, 200);
 });
+
+test('worker: push ends with the session: signed out, new password, signed out everywhere', async () => {
+  const a = await worker();
+  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
+  const sql = a.env.ACCOUNTS.get('global').sql;
+  const push = (call) => (name) => call('POST', '/api/push', { endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: 'A'.repeat(87), auth: 'A'.repeat(22) } });
+  const open = async (name) => {
+    const call = await worker(a);
+    await call('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort' });
+    assert.equal((await push(call)(name)).status, 200);
+    return call;
+  };
+  const left = () => sql.exec('SELECT endpoint FROM push_subs ORDER BY endpoint').toArray().map((r) => r.endpoint.split('/').pop());
+  await push(a)('own');
+  const phone = await open('phone');
+  await open('lost');
+  assert.deepEqual(left(), ['lost', 'own', 'phone']);
+  await phone('POST', '/api/auth/logout');
+  assert.deepEqual(left(), ['lost', 'own']);
+  sql.exec("INSERT INTO push_subs SELECT 'https://web.push.apple.com/older', user_id, p256dh, auth, created FROM push_subs LIMIT 1"); // by 1.5.2
+  await a('POST', '/api/auth/password', { old: 'tester-passwort', password: 'neues-passwort' });
+  assert.deepEqual(left(), ['own']);
+  await a('POST', '/api/auth/logout-all');
+  assert.deepEqual(left(), []);
+  assert.equal(sql.exec('SELECT COUNT(*) AS n FROM push_session').one().n, 0);
+});
+
+test('worker: many changes at once are all saved; too much is put off (5xx), not refused', async () => {
+  const gid = 'grptrio007';
+  const { a } = await trio(gid);
+  const at = new Date().toISOString();
+  const ops = (n) => Array.from({ length: n }, (_, i) => ({ id: `opmany${String(i).padStart(5, '0')}`, at, type: 'member.update', memberId: 'anna000001', patch: { archived: false } }));
+  const many = ops(250);
+  many.push({ id: 'oplast0001', at, type: 'group.update', patch: { name: 'Letzte' } });
+  assert.equal((await a('POST', `/api/groups/${gid}/ops`, { ops: many })).data.group.name, 'Letzte');
+  assert.equal((await a('POST', `/api/groups/${gid}/ops`, { ops: ops(2001) })).status, 503);
+  assert.equal((await a('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'opbig00001', x: 'a'.repeat(8_100_000) }] })).status, 503);
+});

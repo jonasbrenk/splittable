@@ -35,6 +35,8 @@ export class Accounts extends DurableObject {
       -- Push: one subscription per device (endpoint), groups a user has muted, and our VAPID key pair.
       CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs(user_id);
+      -- The session a device's subscription belongs to: it ends with it. Own table: older code keeps working.
+      CREATE TABLE IF NOT EXISTS push_session (endpoint TEXT PRIMARY KEY, session TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS push_mute (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       -- How to pay someone back (shown to the members of their groups). Own table: older code keeps working.
@@ -66,6 +68,7 @@ export class Accounts extends DurableObject {
       const now = Date.now();
       // Expired ones (any account's) go now: one not used again would otherwise stay forever.
       this.sql.exec('DELETE FROM sessions WHERE seen < ? OR (remember = 0 AND seen < ?)', now - SESSION_DAYS * DAY, now - 2 * DAY);
+      this.#endPush();
       this.sql.exec('INSERT INTO sessions (token_hash, user_id, created, seen, remember) VALUES (?, ?, ?, ?, ?)', h, userId, now, now, remember ? 1 : 0);
       return token;
     });
@@ -104,6 +107,7 @@ export class Accounts extends DurableObject {
     // Not remembered: the cookie ends with the app; the server side expires after 2 days without use.
     if (now - s.seen > (s.remember ? SESSION_DAYS : 2) * DAY) {
       this.sql.exec('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
+      this.#endPush();
       return null;
     }
     const refresh = now - s.seen > DAY;
@@ -112,12 +116,21 @@ export class Accounts extends DurableObject {
     return user && { user, refresh, remember: !!s.remember };
   }
 
+  /** Devices whose session has ended get no more messages. */
+  #endPush() {
+    this.sql.exec('DELETE FROM push_subs WHERE endpoint IN (SELECT endpoint FROM push_session WHERE session NOT IN (SELECT token_hash FROM sessions))');
+    this.sql.exec('DELETE FROM push_session WHERE endpoint NOT IN (SELECT endpoint FROM push_subs)');
+  }
+
   logout(tokenHash) {
     this.sql.exec('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
+    this.#endPush();
   }
 
   logoutAll(userId) {
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
+    this.sql.exec('DELETE FROM push_subs WHERE user_id = ?', userId);
+    this.#endPush();
   }
 
   /** Name and payment details (`null`: none); only the fields given change. */
@@ -146,6 +159,9 @@ export class Accounts extends DurableObject {
     const pw = await hashPassword(password);
     this.sql.exec('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', pw.hash, pw.salt, pw.iterations, userId);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', userId, tokenHash);
+    // Also devices not yet linked to a session (subscribed before 1.5.3); this one is linked again at its next start.
+    this.sql.exec('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_session)', userId);
+    this.#endPush();
     return { ok: true };
   }
 
@@ -158,6 +174,7 @@ export class Accounts extends DurableObject {
     if (!u) return;
     this.ctx.storage.transactionSync(() => {
       for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
+      this.#endPush();
       this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
       this.sql.exec('DELETE FROM users WHERE id = ?', userId);
     });
@@ -270,9 +287,10 @@ export class Accounts extends DurableObject {
     return JSON.parse(this.sql.exec("SELECT v FROM kv WHERE k = 'vapid'").one().v);
   }
 
-  /** A device's subscription now belongs to this user (also when someone else used the device before). */
-  subscribe(userId, { endpoint, p256dh, auth }) {
+  /** A device's subscription now belongs to this user and session (also when someone else used the device before). */
+  subscribe(userId, { endpoint, p256dh, auth }, session) {
     this.sql.exec('INSERT OR REPLACE INTO push_subs VALUES (?, ?, ?, ?, ?)', endpoint, userId, p256dh, auth, Date.now());
+    this.sql.exec('INSERT OR REPLACE INTO push_session VALUES (?, ?)', endpoint, session);
     // At most 10 devices per account (the oldest goes).
     this.sql.exec('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY created DESC LIMIT 10)', userId, userId);
   }

@@ -118,12 +118,20 @@ function sync() {
 
 let unsaved = false; // after the last sync: something the server could not take (it is sent again)
 
+// What the server refuses for good (invalid, no longer in the group, …). Anything else is kept and sent again.
+const FINAL = new Set([400, 404, 409, 413]);
+
+// One request takes at most 8 MB; receipts are up to 3 MB each.
+const MAX_OPS = 100;
+const MAX_BYTES = 4_000_000;
+const bytes = (x) => new TextEncoder().encode(JSON.stringify(x)).length;
+
 async function flush() {
-  // A group the server cannot take right now (5xx) waits for the next sync; the other groups go on.
+  // A group the server cannot take right now (e.g. 5xx) waits for the next sync; the other groups go on.
   const later = new Set();
   const failed = (err, gid) => {
     if (!(err instanceof ApiError) || err.status === 401) throw err; // offline or signed out: stop
-    if (err.status < 500) return false;
+    if (FINAL.has(err.status)) return false;
     later.add(gid);
     return true;
   };
@@ -150,11 +158,14 @@ async function flush() {
       changed();
       continue;
     }
-    // The group's ops in order, up to its next non-op.
+    // The group's ops in order, up to its next non-op, as many as fit in one request (at least one); the rest follows.
     const batch = [];
+    let size = 0;
     for (const o of outbox) {
       if (o.gid !== first.gid) continue;
       if (o.kind !== 'op') break;
+      size += bytes(o.op);
+      if (batch.length && (batch.length === MAX_OPS || size > MAX_BYTES)) break;
       batch.push(o);
     }
     try {
@@ -263,6 +274,39 @@ function rememberLogin(email) {
   } catch {}
 }
 
+// Signing out ends the session at the server too. Without a connection that waits (also over a restart of the app): the
+// cookie, which the app cannot delete itself, would sign in again.
+const LOGOUT_KEY = 'sf-logout';
+const loggingOut = () => {
+  try {
+    return localStorage.getItem(LOGOUT_KEY) !== null;
+  } catch {
+    return false;
+  }
+};
+function markLogout(on) {
+  try {
+    if (on) localStorage.setItem(LOGOUT_KEY, '1');
+    else localStorage.removeItem(LOGOUT_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+let ending = null;
+/** Ends the session if that is still to be done. One request at a time; never throws. */
+function endSession() {
+  if (!loggingOut()) return Promise.resolve();
+  ending ??= api('/auth/logout', { method: 'POST', timeout: 10_000 })
+    .then(() => markLogout(false), () => {})
+    .finally(() => (ending = null));
+  return ending;
+}
+/** Before signing in: nothing may end the new session later. */
+async function beforeSignIn() {
+  await endSession();
+  markLogout(false);
+}
+
 export const store = {
   subscribe(fn) {
     subs.add(fn);
@@ -270,9 +314,13 @@ export const store = {
   },
 
   async init() {
+    if (loggingOut()) {
+      await signedOut(); // closed in the middle of it
+      await endSession();
+    }
     const saved = await db.get('state').catch(() => null);
     if (saved) ({ user, server, outbox, order, mutes = {} } = saved);
-    if (!user) {
+    if (!user && !loggingOut()) {
       // A session cookie may exist without local data (e.g. after reinstalling).
       try {
         user = (await api('/me')).user;
@@ -280,9 +328,9 @@ export const store = {
         /* not signed in or offline */
       }
     }
-    addEventListener('online', () => sync());
+    addEventListener('online', () => (user ? sync() : endSession()));
     addEventListener('offline', () => setOnline(false));
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (user ? sync() : endSession()));
     // Changes by others arrive live (a new version → sync). Without a connection, every 20 s; with it, every 5 min
     // to be safe (each check asks every group: kept rare, for the free plan's requests per day).
     live.start((gid, version) => server[gid]?.version !== version && sync());
@@ -323,15 +371,18 @@ export const store = {
 
   // ---- account ----
   async register(name, email, password, remember = true) {
+    await beforeSignIn();
     await signedIn((await api('/auth/register', { method: 'POST', body: { name, email, password, remember } })).user, remember);
     rememberLogin(email);
   },
   async login(email, password, remember = true) {
+    await beforeSignIn();
     await signedIn((await api('/auth/login', { method: 'POST', body: { email, password, remember } })).user, remember);
     rememberLogin(email);
   },
   async logout() {
-    await api('/auth/logout', { method: 'POST' }).catch(() => {});
+    markLogout(true);
+    await endSession();
     rememberLogin(null);
     await signedOut();
   },

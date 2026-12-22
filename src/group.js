@@ -251,7 +251,7 @@ export class Group extends DurableObject {
     const access = {};
     let photos = false; // an op set a photo: old ones may be unused now
     this.ctx.storage.transactionSync(() => {
-      for (const raw of ops.slice(0, 200)) {
+      for (const raw of ops) {
         if (!raw || typeof raw.id !== 'string' || this.sql.exec('SELECT 1 FROM ops WHERE id = ?', raw.id).toArray().length) continue;
         const now = new Date();
         const at = Date.parse(raw.at);
