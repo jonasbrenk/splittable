@@ -13,3 +13,9 @@ export function inviteToken(text) {
   const bare = s.match(new RegExp(`^${TOKEN.source}$`));
   return bare ? bare[1] : null;
 }
+
+/**
+ * Invitations by e-mail: off as long as addresses are not confirmed. Anyone can register with someone else's address and
+ * would get what is sent to it. The app and the server both follow this (the server's env can override it, for tests).
+ */
+export const EMAIL_INVITES = false;

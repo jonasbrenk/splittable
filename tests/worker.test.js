@@ -57,7 +57,7 @@ async function worker(other = null) {
   const { default: w, Accounts, Group } = await import('../src/index.js');
   let env = other?.env;
   if (!env) {
-    env = { EMAIL_KEY: 'test' };
+    env = { EMAIL_KEY: 'test', EMAIL_INVITES: true };
     const ns = (Cls) => {
       const all = new Map();
       return { idFromName: (n) => n, get: (id) => all.get(id) ?? all.set(id, new Cls({ storage: storage() }, env)).get(id) };
@@ -578,4 +578,19 @@ test('worker: an invite link lets one person in, once', async () => {
   await archive(c, 'benb000001');
   assert.equal((await b('POST', `/api/join/${ben.token}`, {})).status, 404);
   assert.equal(open(), 0);
+});
+
+test('worker: invitations by e-mail are off: none sent, open ones neither shown nor good; links still work', async () => {
+  const gid = 'grptrio006';
+  const { a, newLink } = await trio(gid);
+  const d = await worker(a);
+  await d('POST', '/api/auth/register', { name: 'Dora', email: 'dora@x.de', password: 'tester-passwort' });
+  await a('POST', `/api/groups/${gid}/invite-email`, { email: 'dora@x.de' });
+  const [inv] = (await d('GET', '/api/invitations')).data.invitations;
+  delete a.env.EMAIL_INVITES; // as in production: what core/invite.js says
+  assert.equal((await a('POST', `/api/groups/${gid}/invite-email`, { email: 'x@x.de' })).status, 403);
+  assert.deepEqual((await d('GET', '/api/invitations')).data.invitations, []);
+  assert.equal((await d('GET', `/api/join/${inv.token}`)).status, 404);
+  assert.equal((await d('POST', `/api/join/${inv.token}`, { name: 'Dora', newId: 'dora000001' })).status, 404);
+  assert.equal((await d('POST', `/api/join/${await newLink()}`, { name: 'Dora', newId: 'dora000001' })).status, 200);
 });

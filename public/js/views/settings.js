@@ -13,6 +13,7 @@ import { notFound } from './group.js';
 import { navigate } from '../router.js';
 import { shareLink } from '../ui/share.js';
 import { busy } from '../ui/busy.js';
+import { EMAIL_INVITES } from '../core/invite.js';
 import { groupCsv } from '../core/csv.js';
 import { rebase, ratesNeeded } from '../core/rebase.js';
 import { ratesFor } from '../core/rates.js';
@@ -31,7 +32,7 @@ export function swatches(selected) {
 
 /**
  * Adding a person (or inviting one already in the group, `m`): with an e-mail they get an invitation in their app
- * (or once they register with it) and take this place; their account's name replaces the one typed here.
+ * (or once they register with it) and take this place; their account's name replaces the one typed here. Without EMAIL_INVITES: only the name.
  */
 function addSheet(g, m = null) {
   return openSheet({
@@ -39,8 +40,8 @@ function addSheet(g, m = null) {
     cancel: true,
     focus: 'input',
     body: html`<form class="prompt stack" novalidate>
-      ${m ? '' : html`<input class="field" name="name" placeholder="Name" autocomplete="off" enterkeyhint="next" maxlength="40">`}
-      <input class="field" name="email" type="email" inputmode="email" placeholder="${m ? 'E-Mail' : 'E-Mail (optional)'}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+      ${m ? '' : html`<input class="field" name="name" placeholder="Name" autocomplete="off" enterkeyhint="${EMAIL_INVITES ? 'next' : 'done'}" maxlength="40">`}
+      ${EMAIL_INVITES ? html`<input class="field" name="email" type="email" inputmode="email" placeholder="${m ? 'E-Mail' : 'E-Mail (optional)'}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">` : ''}
       <p class="form-error" hidden></p>
       <button class="btn primary block" type="submit">${m ? 'Einladung senden' : 'Hinzufügen'}</button>
     </form>`,
@@ -56,7 +57,7 @@ function addSheet(g, m = null) {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = m ? m.name : form.elements.namedItem('name').value.trim().replace(/\s+/g, ' ');
-        const email = form.elements.namedItem('email').value.trim();
+        const email = form.elements.namedItem('email')?.value.trim() ?? '';
         if (!name) return fail('Name fehlt');
         if ((email || m) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('E-Mail prüfen');
         send.disabled = true;
@@ -96,7 +97,7 @@ function memberSheet(g, m) {
           : m.claimed
             ? ''
             : html`<li><button class="row" data-act="rename">${icon('pencil')}<span class="row-main row-title">Umbenennen</span></button></li>
-                ${m.archived ? '' : html`<li><button class="row" data-act="invite">${icon('userPlus')}<span class="row-main row-title">Per E-Mail einladen</span></button></li>`}`}
+                ${m.archived || !EMAIL_INVITES ? '' : html`<li><button class="row" data-act="invite">${icon('userPlus')}<span class="row-main row-title">Per E-Mail einladen</span></button></li>`}`}
         ${m.archived
           ? html`<li><button class="row" data-act="restore">${icon('userPlus')}<span class="row-main row-title">Wiederherstellen</span></button></li>`
           : m.id === me || m.id === g.owner

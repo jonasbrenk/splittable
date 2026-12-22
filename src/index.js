@@ -6,6 +6,7 @@ import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
 import { entryMessages } from './notify.js';
 import { pushService } from './push.js';
+import { EMAIL_INVITES } from '../public/js/core/invite.js';
 import { iban as checkIban, paypalName } from '../public/js/core/pay.js';
 
 export { Accounts, Group };
@@ -22,6 +23,8 @@ function sessionCookie(token, { remember = true, clear = false } = {}) {
   const age = clear ? '; Max-Age=0' : remember ? `; Max-Age=${YEAR}` : '';
   return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax${age}`;
 }
+
+const emailInvites = (env) => env.EMAIL_INVITES ?? EMAIL_INVITES;
 
 const emailHash = (env, email) => {
   if (!env.EMAIL_KEY) throw new Error('EMAIL_KEY secret missing');
@@ -218,7 +221,7 @@ async function api(request, env, ctx, path) {
 
   // ---- invitations by e-mail ----
   if (path === '/api/invitations' && method === 'GET') {
-    return json({ invitations: await accounts(env).invitations(uid) }, { headers });
+    return json({ invitations: emailInvites(env) ? await accounts(env).invitations(uid) : [] }, { headers });
   }
   m = path.match(/^\/api\/invitations\/([a-z0-9]{6,32})$/);
   if (m && method === 'DELETE') {
@@ -296,6 +299,7 @@ async function api(request, env, ctx, path) {
       return json({ path: `/einladung/${gid}.${secret}` }, { headers });
     }
     if (rest === '/invite-email' && method === 'POST') {
+      if (!emailInvites(env)) throw new HttpError(403, 'Einladung per E-Mail ist abgeschaltet. Bitte den Link teilen.');
       const b = await body(request, 10_000);
       const email = typeof b.email === 'string' ? b.email.trim() : '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new HttpError(400, 'E-Mail prüfen');

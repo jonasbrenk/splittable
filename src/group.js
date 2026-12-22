@@ -3,6 +3,7 @@
 // and hear of every new version at once.
 import { DurableObject } from 'cloudflare:workers';
 import { apply, newGroup, OpError } from '../public/js/core/ops.js';
+import { EMAIL_INVITES } from '../public/js/core/invite.js';
 import { balances } from '../public/js/core/balances.js';
 import { randomId, randomToken } from './crypto.js';
 
@@ -390,6 +391,7 @@ export class Group extends DurableObject {
 
   #checkInvite(secret) {
     const r = this.sql.exec('SELECT email, at FROM invites WHERE secret = ?', secret).toArray()[0];
+    if (r?.email && !(this.env.EMAIL_INVITES ?? EMAIL_INVITES)) return false; // sent before they were switched off
     return !!r && !(r.email && r.at < Date.now() - INVITE_DAYS * 86_400_000);
   }
 
