@@ -142,7 +142,7 @@ async function api(request, env, ctx, path) {
     const r = await accounts(env).checkPassword({ userId: uid, password: String(b.password ?? ''), ip });
     if (r === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r !== 'ok') throw new HttpError(401, 'Passwort falsch');
-    for (const gid of await accounts(env).groups(uid)) {
+    for (const gid of await accounts(env).allGroups(uid)) {
       if ((await group(env, gid).forget(uid)) === 'deleted') await accounts(env).removeGroup(gid);
     }
     await accounts(env).erase(uid);
@@ -238,11 +238,12 @@ async function api(request, env, ctx, path) {
       return json({ ok: true }, { headers });
     }
     if (rest === '/leave' && method === 'POST') {
-      const err = await stub.leave(uid);
+      const { error: err, invite } = await stub.leave(uid);
       if (err === 'forbidden') throw new HttpError(404, 'Nicht gefunden');
       if (err === 'owner') throw new HttpError(409, 'Du hast die Gruppe erstellt und kannst sie nur löschen');
       if (err === 'balance') throw new HttpError(409, 'Erst ausgleichen');
       await accounts(env).dropMembership(uid, gid);
+      if (invite) await accounts(env).renewInvitations(gid, invite);
       return json({ ok: true }, { headers });
     }
     if (rest === '/ops' && method === 'POST') {
@@ -261,12 +262,13 @@ async function api(request, env, ctx, path) {
         op.rates = r.rates;
         op.tables = r.tables;
       }
-      const { events, access, ...r } = await stub.ops(uid, b.ops);
+      const { events, access, invite, ...r } = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');
       // Removed members lose the group (and can be invited again); restored ones get it back.
       for (const [userId, inGroup] of Object.entries(access ?? {})) {
         await (inGroup ? accounts(env).addMembership(userId, gid) : accounts(env).dropMembership(userId, gid));
       }
+      if (invite) await accounts(env).renewInvitations(gid, invite);
       if (events?.length) ctx.waitUntil(accounts(env).notify(new URL(request.url).origin, gid, entryMessages(r.group, events)));
       return json(r, { headers });
     }

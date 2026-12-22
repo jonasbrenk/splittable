@@ -14,6 +14,7 @@ export class Group extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.#schema();
+    this.#tidy();
     // Keep-alive pings are answered without waking the object.
     if (ctx.setWebSocketAutoResponse) ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
@@ -26,7 +27,48 @@ export class Group extends DurableObject {
       CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS invite (k TEXT PRIMARY KEY, secret TEXT NOT NULL);
+      -- owner: member id; inviteNo: how often the invite link was replaced; v, report: see #tidy.
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
+  }
+
+  #meta(k) {
+    return this.sql.exec('SELECT v FROM meta WHERE k = ?', k).toArray()[0]?.v ?? null;
+  }
+
+  #setMeta(k, v) {
+    this.sql.exec('INSERT OR REPLACE INTO meta VALUES (?, ?)', k, String(v));
+  }
+
+  /** Once per group stored by version 1.5.0 or older: a new invite link and no payment details kept if someone is no longer in it. */
+  #tidy() {
+    if (this.#meta('v')) return;
+    const d = this.#load();
+    if (!d) return;
+    this.ctx.storage.transactionSync(() => {
+      if ([...this.#access(d.g).values()].includes(false)) {
+        this.#renewInvite();
+        this.#setMeta('report', 1); // the Accounts object is told with the next request (#report)
+        this.#save(d.g, ++d.version);
+      }
+      this.#setMeta('v', 1);
+    });
+  }
+
+  /** Second half of #tidy: Accounts notes who was in the group, and says which of those accounts no longer exist. */
+  async #report() {
+    if (!this.#meta('report')) return;
+    const d = this.#load();
+    if (!d) return;
+    const former = [...this.#access(d.g)].filter(([, inGroup]) => !inGroup).map(([userId]) => userId);
+    try {
+      const accounts = this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('global'));
+      const gone = await accounts.noteFormer(d.g.id, former, this.#secret());
+      for (const userId of gone) this.sql.exec('DELETE FROM links WHERE user_id = ?', userId);
+      this.sql.exec("DELETE FROM meta WHERE k = 'report'");
+    } catch (err) {
+      console.error('report', err); // again with the next request
+    }
   }
 
   /** WebSocket from an app (the Worker has checked the account is a member): tells it of each new version. */
@@ -63,6 +105,7 @@ export class Group extends DurableObject {
   }
 
   #save(g, version) {
+    for (const m of g.members) if (m.archived) delete m.pay; // no longer in the group: not kept
     this.sql.exec("INSERT OR REPLACE INTO doc VALUES ('g', ?, ?)", JSON.stringify(g), version);
     this.#broadcast(version);
   }
@@ -79,9 +122,17 @@ export class Group extends DurableObject {
     return m && !m.archived ? id : null;
   }
 
-  /** Who made the group (the first account linked): only they may delete it, and nobody can remove them. */
-  #owner() {
-    return this.sql.exec('SELECT member_id FROM links ORDER BY rowid LIMIT 1').toArray()[0]?.member_id ?? null;
+  /**
+   * Who made the group: only they may delete it, and nobody can remove them. With their account deleted, the
+   * longest-linked member still in the group takes over, for good (never someone removed, also not once back).
+   */
+  #owner(g) {
+    const active = new Set(g.members.filter((m) => !m.archived).map((m) => m.id));
+    const linked = this.sql.exec('SELECT member_id FROM links ORDER BY rowid').toArray().map((r) => r.member_id).filter((id) => active.has(id));
+    const owner = this.#meta('owner');
+    if (linked.includes(owner)) return owner;
+    if (linked.length) this.#setMeta('owner', linked[0]);
+    return linked[0] ?? null;
   }
 
   /** Accounts whose members are in the group (true) or removed from it (false). */
@@ -118,7 +169,7 @@ export class Group extends DurableObject {
       const { pay, ...rest } = m;
       return rest;
     };
-    return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), owner: this.#owner(), me, version };
+    return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), owner: this.#owner(g), inviteNo: Number(this.#meta('inviteNo') ?? 0), me, version };
   }
 
   /** Deletes the photos the group no longer shows (replaced, removed): at once, nothing keeps them. */
@@ -151,6 +202,8 @@ export class Group extends DurableObject {
     this.#profile(g, meId, user);
     g.photo = this.#storePhotos(g.id, g.photo);
     this.sql.exec('INSERT INTO links VALUES (?, ?)', meId, userId);
+    this.#setMeta('owner', meId);
+    this.#setMeta('v', 1);
     this.#save(g, 1);
     return { group: this.#view(g, 1, meId) };
   }
@@ -162,7 +215,8 @@ export class Group extends DurableObject {
   }
 
   /** The group's version for a member; with `user`, their name and payment details follow their account first. */
-  version(userId, user) {
+  async version(userId, user) {
+    await this.#report();
     const d = this.#load();
     const me = d && this.#memberOf(userId, d.g);
     if (!me) return null;
@@ -173,7 +227,7 @@ export class Group extends DurableObject {
   /**
    * Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. `events`: new
    * expenses and payments, with the accounts of the other members they concern (to notify). `access`: accounts
-   * removed from the group or back in it ({ userId: true | false }).
+   * removed from the group or back in it ({ userId: true | false }). `invite`: the new link secret, when someone was removed.
    */
   ops(userId, ops) {
     const d = this.#load();
@@ -183,6 +237,8 @@ export class Group extends DurableObject {
     const added = [];
     const before = this.#access(d.g);
     let changed = false;
+    let invite = null;
+    const access = {};
     let photos = false; // an op set a photo: old ones may be unused now
     this.ctx.storage.transactionSync(() => {
       for (const raw of ops.slice(0, 200)) {
@@ -196,7 +252,7 @@ export class Group extends DurableObject {
           if (op.type === 'member.update' && op.patch && 'name' in op.patch && this.sql.exec('SELECT 1 FROM links WHERE member_id = ?', op.memberId).toArray().length) {
             throw new OpError('claimed');
           }
-          if (op.type === 'member.update' && op.patch?.archived && op.memberId === this.#owner()) throw new OpError('owner');
+          if (op.type === 'member.update' && op.patch?.archived && op.memberId === this.#owner(d.g)) throw new OpError('owner');
           if (op.patch?.photo !== undefined || op.input?.photo !== undefined) photos = true;
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
@@ -216,10 +272,10 @@ export class Group extends DurableObject {
         this.#save(d.g, ++d.version);
         if (photos) this.#collectPhotos(d.g);
       }
+      for (const [userId, inGroup] of this.#access(d.g)) if (before.get(userId) !== inGroup) access[userId] = inGroup;
+      if (Object.values(access).includes(false)) invite = this.#renewInvite();
     });
-    const access = {};
-    for (const [userId, inGroup] of this.#access(d.g)) if (before.get(userId) !== inGroup) access[userId] = inGroup;
-    return { group: this.#view(d.g, d.version, me), rejected, access, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
+    return { group: this.#view(d.g, d.version, me), rejected, access, invite, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
   }
 
   /** Whom a new entry concerns, besides who entered it: { entry, users: [{ memberId, userId }] }. */
@@ -236,9 +292,10 @@ export class Group extends DurableObject {
 
   /** Deletes the group for everyone: only who made it. 'forbidden' if not a member, 'owner' if someone else. */
   async destroy(userId) {
-    const me = this.#memberOf(userId);
+    const g = this.#load()?.g;
+    const me = this.#memberOf(userId, g);
     if (!me) return 'forbidden';
-    if (me !== this.#owner()) return 'owner';
+    if (me !== this.#owner(g)) return 'owner';
     for (const ws of this.ctx.getWebSockets?.() ?? []) ws.close(1000, 'deleted');
     // All of its storage is freed (photos included); the empty tables are made again for requests still coming in.
     await this.ctx.storage.deleteAll();
@@ -247,21 +304,22 @@ export class Group extends DurableObject {
   }
 
   /**
-   * The account is deleted: its link and payment details go. Its member stays with its entries (the others' records),
-   * now without an account. With no other account in the group, the whole group goes: 'deleted'.
+   * The account is deleted: its link and payment details go, also when it had left the group. Its member stays with
+   * its entries (the others' records), now without an account. With no other account in the group (only removed ones
+   * at most, who cannot get in any more), the whole group goes: 'deleted'.
    */
   async forget(userId) {
     const id = this.#linkOf(userId);
     if (!id) return null;
-    if (!this.sql.exec('SELECT 1 FROM links WHERE user_id != ?', userId).toArray().length) {
+    const d = this.#load();
+    if (!d || ![...this.#access(d.g)].some(([other, inGroup]) => inGroup && other !== userId)) {
       for (const ws of this.ctx.getWebSockets?.() ?? []) ws.close(1000, 'deleted');
       await this.ctx.storage.deleteAll();
       this.#schema();
       return 'deleted';
     }
     this.sql.exec('DELETE FROM links WHERE user_id = ?', userId);
-    const d = this.#load();
-    const m = d?.g.members.find((x) => x.id === id);
+    const m = d.g.members.find((x) => x.id === id);
     if (m) {
       delete m.pay;
       this.#save(d.g, ++d.version);
@@ -271,17 +329,18 @@ export class Group extends DurableObject {
 
   /**
    * Leaves the group: their member stays (with their entries), as removed. Only when settled, and not who made it
-   * (they delete it). Returns null, or 'forbidden' | 'owner' | 'balance'.
+   * (they delete it). Returns { invite } (the new link secret, or null) or { error: 'forbidden' | 'owner' | 'balance' }.
    */
   leave(userId) {
     const d = this.#load();
     const me = d && this.#memberOf(userId, d.g);
-    if (!me) return 'forbidden';
-    if (me === this.#owner()) return 'owner';
-    if ((balances(d.g)[me] ?? 0) !== 0) return 'balance';
+    if (!me) return { error: 'forbidden' };
+    if (me === this.#owner(d.g)) return { error: 'owner' };
+    if ((balances(d.g)[me] ?? 0) !== 0) return { error: 'balance' };
     d.g.members.find((m) => m.id === me).archived = true;
+    const invite = this.#renewInvite();
     this.#save(d.g, ++d.version);
-    return null;
+    return { invite };
   }
 
   photo(userId, id) {
@@ -292,7 +351,7 @@ export class Group extends DurableObject {
 
   invite(userId) {
     if (!this.#memberOf(userId)) return null;
-    let secret = this.sql.exec("SELECT secret FROM invite WHERE k = 'i'").toArray()[0]?.secret;
+    let secret = this.#secret();
     if (!secret) {
       secret = randomToken(18);
       this.sql.exec("INSERT INTO invite VALUES ('i', ?)", secret);
@@ -300,8 +359,21 @@ export class Group extends DurableObject {
     return secret;
   }
 
+  #secret() {
+    return this.sql.exec("SELECT secret FROM invite WHERE k = 'i'").toArray()[0]?.secret ?? null;
+  }
+
+  /** Someone is no longer in the group: the link they know must not let them back in. The new secret; null if there was no link. */
+  #renewInvite() {
+    if (!this.#secret()) return null;
+    const secret = randomToken(18);
+    this.sql.exec("UPDATE invite SET secret = ? WHERE k = 'i'", secret);
+    this.#setMeta('inviteNo', Number(this.#meta('inviteNo') ?? 0) + 1); // apps drop the link they kept
+    return secret;
+  }
+
   #checkInvite(secret) {
-    const s = this.sql.exec("SELECT secret FROM invite WHERE k = 'i'").toArray()[0]?.secret;
+    const s = this.#secret();
     return !!s && same(s, secret);
   }
 

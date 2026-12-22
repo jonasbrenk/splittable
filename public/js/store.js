@@ -252,6 +252,9 @@ function signedIn(u, keep) {
   return sync();
 }
 
+/** Someone was removed here, and the server does not know yet. */
+const removing = (gid) => outbox.some((o) => o.gid === gid && o.op?.type === 'member.update' && o.op.patch?.archived);
+
 const LOGIN_KEY = 'sf-login';
 function rememberLogin(email) {
   try {
@@ -378,13 +381,16 @@ export const store = {
     return server[id];
   },
 
-  /** The group's invite link (it does not change; kept on the device so sharing works at once and offline). */
+  /** The group's invite link (kept on the device so sharing works at once and offline; new once someone is no longer in
+   * the group, see inviteNo). */
   async invite(gid) {
     const cached = store.inviteLink(gid);
     if (cached) return cached;
+    if (removing(gid)) await store.sent(gid); // the link is new after that
+    const no = view(gid)?.inviteNo ?? 0;
     const url = location.origin + (await api(`/groups/${gid}/invite`, { method: 'POST' })).path;
     try {
-      localStorage.setItem(`sf-invite-${gid}`, url);
+      localStorage.setItem(`sf-invite-${gid}`, `${no} ${url}`);
     } catch {
       /* private mode */
     }
@@ -392,7 +398,10 @@ export const store = {
   },
   inviteLink(gid) {
     try {
-      return localStorage.getItem(`sf-invite-${gid}`);
+      const kept = localStorage.getItem(`sf-invite-${gid}`);
+      if (!kept || removing(gid)) return null;
+      const [url, no = '0'] = kept.split(' ').reverse(); // without a number: kept by an older version
+      return Number(no) === (view(gid)?.inviteNo ?? 0) ? url : null;
     } catch {
       return null;
     }

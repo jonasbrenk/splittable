@@ -284,8 +284,13 @@ test('worker: a removed member loses the group (and payment details) until invit
   // The group no longer shows his payment details.
   const g = (await a('GET', `/api/groups/${gid}`)).data.group;
   assert.equal(g.members.find((m) => m.id === 'luis000001').pay, undefined);
-  // Invited again by link: back, as the same member.
-  const back = await b('POST', `/api/join/${link}`, {});
+  // The link he knows no longer works; invited again by the new one: back, as the same member.
+  assert.equal((await b('GET', `/api/join/${link}`)).status, 404);
+  assert.equal((await b('POST', `/api/join/${link}`, {})).status, 404);
+  assert.equal(g.inviteNo, 1);
+  const fresh = (await a('POST', `/api/groups/${gid}/invite`)).data.path.split('/').pop();
+  assert.notEqual(fresh, link);
+  const back = await b('POST', `/api/join/${fresh}`, {});
   assert.equal(back.status, 200);
   assert.equal(back.data.group.me, 'luis000001');
   assert.equal((await b('GET', `/api/groups/${gid}`)).data.group.members.find((m) => m.id === 'meme000001').pay.iban, 'DE89370400440532013000');
@@ -416,4 +421,95 @@ test('worker: deleting the account: nothing of it is kept; groups only it used g
   assert.equal(anna.pay, undefined);
   assert.equal(g.expenses.length, 1);
   assert.equal(g.owner, 'benb000001', 'Ben now made it (may delete it)');
+});
+
+/** Anna's group with Ben and Cem (each with an account; Ben has an IBAN). */
+async function trio(gid) {
+  const a = await worker();
+  const b = await worker(a);
+  const c = await worker(a);
+  for (const [call, name] of [[a, 'Anna'], [b, 'Ben'], [c, 'Cem']]) await call('POST', '/api/auth/register', { name, email: `${name.toLowerCase()}@x.de`, password: 'tester-passwort' });
+  await b('PATCH', '/api/me', { iban: 'DE89370400440532013000' });
+  const members = [{ id: 'anna000001', name: 'A' }, { id: 'benb000001', name: 'B' }, { id: 'cemc000001', name: 'C' }];
+  await a('POST', '/api/groups', { group: { id: gid, name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', members }, meId: 'anna000001' });
+  const link = (await a('POST', `/api/groups/${gid}/invite`)).data.path.split('/').pop();
+  await b('POST', `/api/join/${link}`, { memberId: 'benb000001' });
+  await c('POST', `/api/join/${link}`, { memberId: 'cemc000001' });
+  let n = 0;
+  const archive = (call, memberId, archived = true) => call('POST', `/api/groups/${gid}/ops`, { ops: [{ id: `optrio00${++n}`, at: new Date().toISOString(), type: 'member.update', memberId, patch: { archived } }] });
+  return { a, b, c, link, archive, sql: a.env.GROUPS.get(gid).sql, acc: a.env.ACCOUNTS.get('global').sql };
+}
+const gone = { password: 'tester-passwort' };
+
+test('worker: open invitations by e-mail keep working when the link is replaced; leaving replaces it too', async () => {
+  const gid = 'grptrio001';
+  const { a, b, c, link, archive } = await trio(gid);
+  const d = await worker(a);
+  await d('POST', '/api/auth/register', { name: 'Dora', email: 'dora@x.de', password: 'tester-passwort' });
+  await a('POST', `/api/groups/${gid}/invite-email`, { email: 'dora@x.de' });
+  await archive(a, 'benb000001');
+  assert.equal((await c('POST', `/api/groups/${gid}/leave`)).status, 200);
+  assert.equal((await c('POST', `/api/join/${link}`, {})).status, 404);
+  const [inv] = (await d('GET', '/api/invitations')).data.invitations;
+  assert.equal((await d('POST', `/api/join/${inv.token}`, { name: 'Dora', newId: 'dora000001' })).status, 200);
+  assert.equal((await b('GET', `/api/groups/${gid}`)).status, 404);
+});
+
+test('worker: a removed member never takes over the group, also not once back', async () => {
+  const gid = 'grptrio002';
+  const { a, b, c, archive } = await trio(gid);
+  await archive(a, 'benb000001');
+  assert.equal((await a('DELETE', '/api/me', gone)).status, 200);
+  assert.equal((await c('GET', `/api/groups/${gid}`)).data.group.owner, 'cemc000001');
+  await archive(c, 'benb000001', false);
+  assert.equal((await b('GET', `/api/groups/${gid}`)).data.group.owner, 'cemc000001');
+  assert.equal((await b('DELETE', `/api/groups/${gid}`)).status, 403);
+  assert.equal((await c('DELETE', `/api/groups/${gid}`)).status, 200);
+});
+
+test('worker: leaving or being removed drops the payment details; deleting the account clears former groups too', async () => {
+  const gid = 'grptrio003';
+  const { a, b, c, archive, sql, acc } = await trio(gid);
+  const doc = () => sql.exec('SELECT json FROM doc').toArray()[0]?.json;
+  const links = () => sql.exec('SELECT member_id FROM links').toArray().map((r) => r.member_id);
+  assert.ok(doc().includes('DE89370400440532013000'));
+  assert.equal((await b('POST', `/api/groups/${gid}/leave`)).status, 200);
+  assert.ok(!doc().includes('DE89370400440532013000'));
+  assert.equal((await b('DELETE', '/api/me', gone)).status, 200);
+  assert.deepEqual(links(), ['anna000001', 'cemc000001']);
+  assert.equal(acc.exec('SELECT COUNT(*) AS n FROM former').one().n, 0);
+  // Only a removed account is left: the group goes.
+  await archive(a, 'cemc000001');
+  assert.equal((await a('DELETE', '/api/me', gone)).status, 200);
+  assert.equal(doc(), undefined);
+  assert.equal(acc.exec('SELECT COUNT(*) AS n FROM former').one().n, 0);
+  assert.equal((await c('GET', '/api/groups')).status, 200);
+});
+
+test('worker: a group stored by an older version is put right once', async () => {
+  const gid = 'grptrio004';
+  const { a, b, c, link, sql, acc } = await trio(gid);
+  // As 1.5.0 left it: Ben and Cem removed, details and link kept, nothing noted; Cem has deleted the account since.
+  const g = JSON.parse(sql.exec('SELECT json FROM doc').one().json);
+  for (const m of g.members) if (m.id !== 'anna000001') m.archived = true;
+  sql.exec('UPDATE doc SET json = ?', JSON.stringify(g));
+  sql.exec('DELETE FROM meta');
+  acc.exec("DELETE FROM memberships WHERE user_id IN (SELECT id FROM users WHERE name != 'Anna')");
+  acc.exec("DELETE FROM users WHERE name = 'Cem'");
+  const { Group } = await import('../src/index.js');
+  const stub = a.env.GROUPS.get(gid);
+  const again = new Group(stub.ctx, a.env); // woken by the new version
+  a.env.GROUPS.get = () => again;
+
+  assert.equal((await b('POST', `/api/join/${link}`, {})).status, 404);
+  assert.ok(!sql.exec('SELECT json FROM doc').one().json.includes('DE89'));
+  assert.equal((await a('GET', '/api/groups')).data.groups.length, 1);
+  assert.deepEqual(sql.exec('SELECT member_id FROM links').toArray().map((r) => r.member_id), ['anna000001', 'benb000001']);
+  assert.equal(acc.exec('SELECT COUNT(*) AS n FROM former').one().n, 1);
+  assert.equal((await a('GET', `/api/groups/${gid}`)).data.group.inviteNo, 1);
+  new Group(stub.ctx, a.env); // only once
+  assert.equal((await a('GET', `/api/groups/${gid}`)).data.group.inviteNo, 1);
+  assert.equal((await b('DELETE', '/api/me', gone)).status, 200);
+  assert.deepEqual(sql.exec('SELECT member_id FROM links').toArray().map((r) => r.member_id), ['anna000001']);
+  assert.equal((await c('GET', '/api/me')).status, 401);
 });

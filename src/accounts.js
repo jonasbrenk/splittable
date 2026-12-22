@@ -22,6 +22,8 @@ export class Accounts extends DurableObject {
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS sessions_seen ON sessions(seen);
       CREATE TABLE IF NOT EXISTS memberships (user_id TEXT NOT NULL, group_id TEXT NOT NULL, joined INTEGER NOT NULL, PRIMARY KEY (user_id, group_id));
+      -- Groups someone was in: they still hold the account's link, which goes when the account is deleted.
+      CREATE TABLE IF NOT EXISTS former (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
       CREATE TABLE IF NOT EXISTS attempts (key TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS attempts_key ON attempts(key, at);
       -- Invitations by e-mail: kept under the address's hash, so they also wait for someone who registers later.
@@ -153,7 +155,7 @@ export class Accounts extends DurableObject {
     const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
     if (!u) return;
     this.ctx.storage.transactionSync(() => {
-      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
+      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
       this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
       this.sql.exec('DELETE FROM users WHERE id = ?', userId);
     });
@@ -161,11 +163,33 @@ export class Accounts extends DurableObject {
 
   addMembership(userId, groupId) {
     this.sql.exec('INSERT OR IGNORE INTO memberships VALUES (?, ?, ?)', userId, groupId, Date.now());
+    this.sql.exec('DELETE FROM former WHERE user_id = ? AND group_id = ?', userId, groupId);
   }
 
-  /** Removed from the group (they can be invited again). */
+  /** Removed from the group, or left it (they can be invited again). */
   dropMembership(userId, groupId) {
     this.sql.exec('DELETE FROM memberships WHERE user_id = ? AND group_id = ?', userId, groupId);
+    this.sql.exec('INSERT OR IGNORE INTO former VALUES (?, ?)', userId, groupId);
+  }
+
+  /** Every group that knows the account: the ones it is in and was in. */
+  allGroups(userId) {
+    return this.sql.exec('SELECT group_id FROM memberships WHERE user_id = ? UNION SELECT group_id FROM former WHERE user_id = ?', userId, userId).toArray().map((r) => r.group_id);
+  }
+
+  /** From a group stored before `former` existed: who was in it. Returns those whose account no longer exists. */
+  noteFormer(groupId, userIds, secret) {
+    if (secret) this.renewInvitations(groupId, secret);
+    return userIds.filter((id) => {
+      if (!this.sql.exec('SELECT 1 FROM users WHERE id = ?', id).toArray().length) return true;
+      this.dropMembership(id, groupId);
+      return false;
+    });
+  }
+
+  /** The group has a new invite link: open invitations by e-mail keep working. */
+  renewInvitations(groupId, secret) {
+    this.sql.exec('UPDATE invitations SET token = ? WHERE group_id = ?', `${groupId}.${secret}`, groupId);
   }
 
   // ---- invitations by e-mail ----
@@ -221,6 +245,7 @@ export class Accounts extends DurableObject {
 
   removeGroup(groupId) {
     this.sql.exec('DELETE FROM memberships WHERE group_id = ?', groupId);
+    this.sql.exec('DELETE FROM former WHERE group_id = ?', groupId);
     this.sql.exec('DELETE FROM invitations WHERE group_id = ?', groupId);
     this.sql.exec('DELETE FROM push_mute WHERE group_id = ?', groupId);
   }
