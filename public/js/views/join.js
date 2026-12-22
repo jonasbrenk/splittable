@@ -30,7 +30,7 @@ async function load(root, { params }) {
     try {
       p = await store.preview(params.token);
     } catch (err) {
-      body.innerHTML = html`<div class="empty"><p>${err.status ? 'Link ungültig' : 'Keine Verbindung'}</p></div>`;
+      body.innerHTML = html`<div class="empty"><p>${err.status ? 'Link ungültig oder schon benutzt' : 'Keine Verbindung'}</p></div>`;
       return;
     }
     if (p.member) return navigate(`/g/${p.id}`, { replace: true });

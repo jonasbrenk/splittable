@@ -381,8 +381,8 @@ export const store = {
     return server[id];
   },
 
-  /** The group's invite link (kept on the device so sharing works at once and offline; new once someone is no longer in
-   * the group, see inviteNo). */
+  /** An invite link for one person. One is kept ready on the device, so sharing works at once and offline, until it was
+   * shared (inviteUsed) or someone is no longer in the group (inviteNo). */
   async invite(gid) {
     const cached = store.inviteLink(gid);
     if (cached) return cached;
@@ -400,11 +400,20 @@ export const store = {
     try {
       const kept = localStorage.getItem(`sf-invite-${gid}`);
       if (!kept || removing(gid)) return null;
-      const [url, no = '0'] = kept.split(' ').reverse(); // without a number: kept by an older version
-      return Number(no) === (view(gid)?.inviteNo ?? 0) ? url : null;
+      const [no, url] = kept.split(' '); // without a number: from an older version, no longer good
+      return url && Number(no) === (view(gid)?.inviteNo ?? 0) ? url : null;
     } catch {
       return null;
     }
+  },
+  /** The link kept ready was given to someone: the next person gets a new one. */
+  inviteUsed(gid) {
+    try {
+      localStorage.removeItem(`sf-invite-${gid}`);
+    } catch {
+      /* private mode */
+    }
+    store.invite(gid).catch(() => {});
   },
   preview: (token) => api(`/join/${token}`),
 
@@ -415,7 +424,15 @@ export const store = {
     api(`/groups/${gid}/invite-email`, { method: 'POST', body: { email, ...(memberId ? { memberId } : {}) } }),
   /** Joins as the place meant for me, or as a new member. Throws when that place was taken meanwhile. */
   async acceptInvitation(inv) {
-    const g = await store.join(inv.token, inv.memberId ? { memberId: inv.memberId } : { name: user.name });
+    const choice = inv.memberId ? { memberId: inv.memberId } : { name: user.name };
+    const g = await store.join(inv.token, choice).catch(async (err) => {
+      // The server gave the invitation a new link meanwhile: once more with that.
+      if (err.status !== 404) throw err;
+      await pullInvitations();
+      const now = invitations.find((x) => x.id === inv.id);
+      if (!now || now.token === inv.token) throw err;
+      return store.join(now.token, choice);
+    });
     invitations = invitations.filter((x) => x.id !== inv.id);
     changed();
     return g;

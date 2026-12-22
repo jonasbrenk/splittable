@@ -1,12 +1,14 @@
 // One Durable Object per group: the group document, who (which account) is which member,
-// applied op ids (so retries are harmless), photos, and the secret invite link. Open apps keep a WebSocket here
+// applied op ids (so retries are harmless), photos, and the open invitations (each lets one person in). Open apps keep a WebSocket here
 // and hear of every new version at once.
 import { DurableObject } from 'cloudflare:workers';
 import { apply, newGroup, OpError } from '../public/js/core/ops.js';
 import { balances } from '../public/js/core/balances.js';
-import { randomId, randomToken, same } from './crypto.js';
+import { randomId, randomToken } from './crypto.js';
 
 const DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s;
+const INVITE_DAYS = 90; // by e-mail; as in accounts.js
+const MAX_LINKS = 100; // open invite links per group (the oldest goes)
 const PHOTO_URL = /\/photos\/([a-f0-9]{20})/g;
 
 export class Group extends DurableObject {
@@ -26,8 +28,9 @@ export class Group extends DurableObject {
       CREATE TABLE IF NOT EXISTS links (member_id TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
-      CREATE TABLE IF NOT EXISTS invite (k TEXT PRIMARY KEY, secret TEXT NOT NULL);
-      -- owner: member id; inviteNo: how often the invite link was replaced; v, report: see #tidy.
+      -- Open invitations, gone once used: links to share (email 0), and those sent to an e-mail address (1).
+      CREATE TABLE IF NOT EXISTS invites (secret TEXT PRIMARY KEY, by_user TEXT, email INTEGER NOT NULL, at INTEGER NOT NULL);
+      -- owner: member id; inviteNo: how often all open links were made void; v, report: see #tidy.
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
   }
@@ -40,22 +43,26 @@ export class Group extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO meta VALUES (?, ?)', k, String(v));
   }
 
-  /** Once per group stored by version 1.5.0 or older: a new invite link and no payment details kept if someone is no longer in it. */
+  /**
+   * Once per group stored by version 1.5.0 or older: its one invite link, good for any number of people, ends, and
+   * payment details of those no longer in the group go.
+   */
   #tidy() {
-    if (this.#meta('v')) return;
+    if (this.#meta('v') === '2') return;
     const d = this.#load();
     if (!d) return;
     this.ctx.storage.transactionSync(() => {
-      if ([...this.#access(d.g).values()].includes(false)) {
-        this.#renewInvite();
-        this.#setMeta('report', 1); // the Accounts object is told with the next request (#report)
-        this.#save(d.g, ++d.version);
-      }
-      this.#setMeta('v', 1);
+      this.sql.exec('DROP TABLE IF EXISTS invite');
+      if (d.g.members.some((m) => m.archived)) this.#save(d.g, ++d.version);
+      this.#setMeta('report', 1); // the rest needs the Accounts object: with the next request (#report)
+      this.#setMeta('v', 2);
     });
   }
 
-  /** Second half of #tidy: Accounts notes who was in the group, and says which of those accounts no longer exist. */
+  /**
+   * Second half of #tidy: Accounts notes who was in the group and says which of those accounts no longer exist; open
+   * invitations by e-mail get a secret of their own.
+   */
   async #report() {
     if (!this.#meta('report')) return;
     const d = this.#load();
@@ -63,8 +70,9 @@ export class Group extends DurableObject {
     const former = [...this.#access(d.g)].filter(([, inGroup]) => !inGroup).map(([userId]) => userId);
     try {
       const accounts = this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('global'));
-      const gone = await accounts.noteFormer(d.g.id, former, this.#secret());
+      const { gone, secrets } = await accounts.adoptGroup(d.g.id, former);
       for (const userId of gone) this.sql.exec('DELETE FROM links WHERE user_id = ?', userId);
+      for (const s of secrets) this.sql.exec('INSERT OR IGNORE INTO invites VALUES (?, NULL, 1, ?)', s, Date.now());
       this.sql.exec("DELETE FROM meta WHERE k = 'report'");
     } catch (err) {
       console.error('report', err); // again with the next request
@@ -203,7 +211,7 @@ export class Group extends DurableObject {
     g.photo = this.#storePhotos(g.id, g.photo);
     this.sql.exec('INSERT INTO links VALUES (?, ?)', meId, userId);
     this.#setMeta('owner', meId);
-    this.#setMeta('v', 1);
+    this.#setMeta('v', 2);
     this.#save(g, 1);
     return { group: this.#view(g, 1, meId) };
   }
@@ -227,7 +235,8 @@ export class Group extends DurableObject {
   /**
    * Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. `events`: new
    * expenses and payments, with the accounts of the other members they concern (to notify). `access`: accounts
-   * removed from the group or back in it ({ userId: true | false }). `invite`: the new link secret, when someone was removed.
+   * removed from the group or back in it ({ userId: true | false }). `revoked`: secrets of
+   * invitations by e-mail that ended because someone was removed.
    */
   ops(userId, ops) {
     const d = this.#load();
@@ -237,7 +246,7 @@ export class Group extends DurableObject {
     const added = [];
     const before = this.#access(d.g);
     let changed = false;
-    let invite = null;
+    let revoked = [];
     const access = {};
     let photos = false; // an op set a photo: old ones may be unused now
     this.ctx.storage.transactionSync(() => {
@@ -273,9 +282,10 @@ export class Group extends DurableObject {
         if (photos) this.#collectPhotos(d.g);
       }
       for (const [userId, inGroup] of this.#access(d.g)) if (before.get(userId) !== inGroup) access[userId] = inGroup;
-      if (Object.values(access).includes(false)) invite = this.#renewInvite();
+      const removed = Object.keys(access).filter((id) => !access[id]);
+      if (removed.length) revoked = this.#voidInvites(removed);
     });
-    return { group: this.#view(d.g, d.version, me), rejected, access, invite, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
+    return { group: this.#view(d.g, d.version, me), rejected, access, revoked, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
   }
 
   /** Whom a new entry concerns, besides who entered it: { entry, users: [{ memberId, userId }] }. */
@@ -319,6 +329,8 @@ export class Group extends DurableObject {
       return 'deleted';
     }
     this.sql.exec('DELETE FROM links WHERE user_id = ?', userId);
+    this.sql.exec('DELETE FROM invites WHERE by_user = ? AND email = 0', userId);
+    this.sql.exec('UPDATE invites SET by_user = NULL WHERE by_user = ?', userId);
     const m = d.g.members.find((x) => x.id === id);
     if (m) {
       delete m.pay;
@@ -329,7 +341,7 @@ export class Group extends DurableObject {
 
   /**
    * Leaves the group: their member stays (with their entries), as removed. Only when settled, and not who made it
-   * (they delete it). Returns { invite } (the new link secret, or null) or { error: 'forbidden' | 'owner' | 'balance' }.
+   * (they delete it). Returns { revoked } (see ops) or { error: 'forbidden' | 'owner' | 'balance' }.
    */
   leave(userId) {
     const d = this.#load();
@@ -338,9 +350,9 @@ export class Group extends DurableObject {
     if (me === this.#owner(d.g)) return { error: 'owner' };
     if ((balances(d.g)[me] ?? 0) !== 0) return { error: 'balance' };
     d.g.members.find((m) => m.id === me).archived = true;
-    const invite = this.#renewInvite();
+    const revoked = this.#voidInvites([userId]);
     this.#save(d.g, ++d.version);
-    return { invite };
+    return { revoked };
   }
 
   photo(userId, id) {
@@ -349,38 +361,43 @@ export class Group extends DurableObject {
     return r ? { mime: r.mime, data: r.data } : null;
   }
 
-  invite(userId) {
+  /** A new invitation for one person, from this member: its secret. `email`: sent to an address, else a link to share. */
+  invite(userId, email = false) {
     if (!this.#memberOf(userId)) return null;
-    let secret = this.#secret();
-    if (!secret) {
-      secret = randomToken(18);
-      this.sql.exec("INSERT INTO invite VALUES ('i', ?)", secret);
-    }
-    return secret;
-  }
-
-  #secret() {
-    return this.sql.exec("SELECT secret FROM invite WHERE k = 'i'").toArray()[0]?.secret ?? null;
-  }
-
-  /** Someone is no longer in the group: the link they know must not let them back in. The new secret; null if there was no link. */
-  #renewInvite() {
-    if (!this.#secret()) return null;
     const secret = randomToken(18);
-    this.sql.exec("UPDATE invite SET secret = ? WHERE k = 'i'", secret);
-    this.#setMeta('inviteNo', Number(this.#meta('inviteNo') ?? 0) + 1); // apps drop the link they kept
+    this.sql.exec('INSERT INTO invites VALUES (?, ?, ?, ?)', secret, userId, email ? 1 : 0, Date.now());
+    this.sql.exec('DELETE FROM invites WHERE email = 1 AND at < ?', Date.now() - INVITE_DAYS * 86_400_000);
+    this.sql.exec('DELETE FROM invites WHERE email = 0 AND secret NOT IN (SELECT secret FROM invites WHERE email = 0 ORDER BY at DESC, rowid DESC LIMIT ?)', MAX_LINKS);
     return secret;
+  }
+
+  /** Invitations no longer wanted (declined, replaced, not sent after all). */
+  revoke(secrets) {
+    for (const s of secrets) this.sql.exec('DELETE FROM invites WHERE secret = ?', s);
+  }
+
+  /**
+   * Someone is no longer in the group: no link they may know lets them back in, so all open links go, and what they sent
+   * by e-mail (returned, for the Accounts object to forget). Invitations others sent by e-mail stay.
+   */
+  #voidInvites(userIds) {
+    const sent = userIds.flatMap((id) => this.sql.exec('SELECT secret FROM invites WHERE email = 1 AND by_user = ?', id).toArray().map((r) => r.secret));
+    this.sql.exec('DELETE FROM invites WHERE email = 0');
+    this.revoke(sent);
+    this.#setMeta('inviteNo', Number(this.#meta('inviteNo') ?? 0) + 1); // apps drop the link they kept ready
+    return sent;
   }
 
   #checkInvite(secret) {
-    const s = this.#secret();
-    return !!s && same(s, secret);
+    const r = this.sql.exec('SELECT email, at FROM invites WHERE secret = ?', secret).toArray()[0];
+    return !!r && !(r.email && r.at < Date.now() - INVITE_DAYS * 86_400_000);
   }
 
-  /** What someone with the invite link sees before joining. */
-  preview(secret, userId) {
+  /** What someone invited sees before joining (it does not use up the invitation). Members see it with any link. */
+  async preview(secret, userId) {
+    await this.#report();
     const d = this.#load();
-    if (!d || !this.#checkInvite(secret)) return null;
+    if (!d || !(this.#memberOf(userId, d.g) || this.#checkInvite(secret))) return null;
     const claimed = new Set(this.sql.exec('SELECT member_id FROM links').toArray().map((r) => r.member_id));
     return {
       id: d.g.id,
@@ -392,17 +409,23 @@ export class Group extends DurableObject {
     };
   }
 
-  /** Joins as an existing, unclaimed member, or as a new member with `name`. */
-  join(secret, userId, { memberId, name, newId, user }) {
+  /**
+   * Joins as an existing, unclaimed member, or as a new member with `name`; the invitation is used up. Members get the
+   * group with any link, which stays good (also when the answer to their joining got lost and the app asks again).
+   */
+  async join(secret, userId, { memberId, name, newId, user }) {
+    await this.#report();
+    // From here on nothing waits: two people with the same link cannot both get in.
     const d = this.#load();
-    if (!d || !this.#checkInvite(secret)) return { error: 'invite' };
-    const me = this.#memberOf(userId, d.g);
+    const me = d && this.#memberOf(userId, d.g);
     if (me) return { group: this.#view(d.g, d.version, me) };
+    if (!d || !this.#checkInvite(secret)) return { error: 'invite' };
     const removed = this.#linkOf(userId);
     if (removed) {
       // Removed and invited again: back as before, with their entries.
       d.g.members.find((m) => m.id === removed).archived = false;
       this.#profile(d.g, removed, user);
+      this.revoke([secret]);
       this.#save(d.g, ++d.version);
       return { group: this.#view(d.g, d.version, removed) };
     }
@@ -422,6 +445,7 @@ export class Group extends DurableObject {
     }
     this.sql.exec('INSERT INTO links VALUES (?, ?)', id, userId);
     this.#profile(d.g, id, user);
+    this.revoke([secret]);
     this.#save(d.g, ++d.version);
     return { group: this.#view(d.g, d.version, id) };
   }

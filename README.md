@@ -26,3 +26,4 @@ Einmalig im Worker als Secret setzen: `EMAIL_KEY` (zufällig, **nie ändern** �
 - E-Mails: nur als HMAC-SHA-256 mit Server-Secret gespeichert.
 - Sitzung: zufälliges Token im `__Host-`-Cookie (HttpOnly, Secure, SameSite=Lax), serverseitig nur als Hash.
 - Login-Limits pro IP und E-Mail, Origin-Prüfung für alle Schreibzugriffe, CSP, Gruppen nur für Mitglieder.
+- Einladungslinks gelten einmal, für eine Person; wird jemand entfernt oder geht, verfallen alle offenen Links.

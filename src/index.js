@@ -52,6 +52,11 @@ async function requireUser(request, env) {
   return s;
 }
 
+/** Forgets invitations by e-mail to this user (see Accounts.dropInvitation), also at their groups. */
+async function dropInvitation(env, uid, which) {
+  for (const { groupId, secret } of await accounts(env).dropInvitation(uid, which)) await group(env, groupId).revoke([secret]);
+}
+
 /** The API. Returns a Response or throws HttpError. */
 async function api(request, env, ctx, path) {
   const method = request.method;
@@ -191,7 +196,7 @@ async function api(request, env, ctx, path) {
     const [, gid, secret] = m;
     if (method === 'GET') {
       const p = await group(env, gid).preview(secret, uid);
-      if (!p) throw new HttpError(404, 'Link ungültig');
+      if (!p) throw new HttpError(404, 'Link ungültig oder schon benutzt');
       return json(p, { headers });
     }
     if (method === 'POST') {
@@ -202,11 +207,11 @@ async function api(request, env, ctx, path) {
         newId: typeof b.newId === 'string' ? b.newId : '',
         user: s.user,
       });
-      if (r.error === 'invite') throw new HttpError(404, 'Link ungültig');
+      if (r.error === 'invite') throw new HttpError(404, 'Link ungültig oder schon benutzt');
       if (r.error === 'taken') throw new HttpError(409, 'Schon vergeben');
       if (r.error) throw new HttpError(400, 'Name fehlt');
       await accounts(env).addMembership(uid, gid);
-      await accounts(env).dropInvitation(uid, { groupId: gid });
+      await dropInvitation(env, uid, { groupId: gid });
       return json(r, { headers });
     }
   }
@@ -217,7 +222,7 @@ async function api(request, env, ctx, path) {
   }
   m = path.match(/^\/api\/invitations\/([a-z0-9]{6,32})$/);
   if (m && method === 'DELETE') {
-    await accounts(env).dropInvitation(uid, { id: m[1] });
+    await dropInvitation(env, uid, { id: m[1] });
     return json({ ok: true }, { headers });
   }
 
@@ -238,12 +243,13 @@ async function api(request, env, ctx, path) {
       return json({ ok: true }, { headers });
     }
     if (rest === '/leave' && method === 'POST') {
-      const { error: err, invite } = await stub.leave(uid);
+      const { error: err, revoked } = await stub.leave(uid);
       if (err === 'forbidden') throw new HttpError(404, 'Nicht gefunden');
       if (err === 'owner') throw new HttpError(409, 'Du hast die Gruppe erstellt und kannst sie nur löschen');
       if (err === 'balance') throw new HttpError(409, 'Erst ausgleichen');
       await accounts(env).dropMembership(uid, gid);
-      if (invite) await accounts(env).renewInvitations(gid, invite);
+      await dropInvitation(env, uid, { groupId: gid });
+      if (revoked.length) await accounts(env).dropInvitations(gid, revoked);
       return json({ ok: true }, { headers });
     }
     if (rest === '/ops' && method === 'POST') {
@@ -262,13 +268,14 @@ async function api(request, env, ctx, path) {
         op.rates = r.rates;
         op.tables = r.tables;
       }
-      const { events, access, invite, ...r } = await stub.ops(uid, b.ops);
+      const { events, access, revoked, ...r } = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');
       // Removed members lose the group (and can be invited again); restored ones get it back.
       for (const [userId, inGroup] of Object.entries(access ?? {})) {
         await (inGroup ? accounts(env).addMembership(userId, gid) : accounts(env).dropMembership(userId, gid));
+        if (!inGroup) await dropInvitation(env, userId, { groupId: gid }); // an old one would let them back in
       }
-      if (invite) await accounts(env).renewInvitations(gid, invite);
+      if (revoked?.length) await accounts(env).dropInvitations(gid, revoked);
       if (events?.length) ctx.waitUntil(accounts(env).notify(new URL(request.url).origin, gid, entryMessages(r.group, events)));
       return json(r, { headers });
     }
@@ -292,7 +299,7 @@ async function api(request, env, ctx, path) {
       const b = await body(request, 10_000);
       const email = typeof b.email === 'string' ? b.email.trim() : '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new HttpError(400, 'E-Mail prüfen');
-      const secret = await stub.invite(uid);
+      const secret = await stub.invite(uid, true);
       if (!secret) throw new HttpError(404, 'Nicht gefunden');
       const p = await stub.preview(secret, uid);
       // Optional: the place in the group meant for them (must still be free).
@@ -305,6 +312,8 @@ async function api(request, env, ctx, path) {
           fromName: s.user.name, groupName: p.name, emoji: p.emoji ?? null, color: p.color ?? null,
         },
       });
+      const unused = ok ? ok.unused : [secret];
+      if (unused.length) await stub.revoke(unused);
       if (!ok) throw new HttpError(429, 'Tageslimit für Einladungen erreicht. Morgen geht es wieder.');
       if (ok.notify) {
         const message = { title: p.name, body: `${s.user.name} lädt dich in die Gruppe ein`, url: '/', tag: `i-${gid}` };

@@ -258,7 +258,7 @@ export default {
               </li>`,
           )}
           <li><button class="row accent-text" data-add>${icon('userPlus')}<span class="row-main row-title">Person hinzufügen</span></button></li>
-          <li><button class="row accent-text" data-share>${icon('share')}<span class="row-main row-title">Einladungslink teilen</span></button></li>
+          <li><button class="row accent-text" data-share>${icon('share')}<span class="row-main"><span class="row-title">Einladungslink teilen</span><span class="sub">Gilt einmal, für eine Person</span></span></button></li>
         </ul>
         ${former.length
           ? html`<h3 class="section-head">Ehemalige</h3>
@@ -357,7 +357,9 @@ export default {
     });
     // Loaded ahead, so a tap opens the share sheet right away (iOS allows it only directly on the tap).
     store.invite(g.id).catch(() => {});
-    const share = (url) => shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable:`, url });
+    const share = async (url) => {
+      if (await shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable (Link gilt einmal, nur für dich):`, url })) store.inviteUsed(g.id);
+    };
     on('[data-share]', (e) =>
       busy(e.currentTarget, async () => {
         const ready = store.inviteLink(g.id);

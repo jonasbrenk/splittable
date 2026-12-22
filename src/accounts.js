@@ -9,6 +9,8 @@ const DAY = 86_400_000;
 const SESSION_DAYS = 365;
 const LIMITS = { login: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY] };
 const MAX_PENDING = 30; // open invitations per e-mail address
+const INVITE_DAYS = 90; // open invitations by e-mail; as in group.js
+const secretOf = (token) => token.slice(token.indexOf('.') + 1);
 const DUMMY = { salt: '00'.repeat(16), iterations: 100_000 };
 
 export class Accounts extends DurableObject {
@@ -177,36 +179,41 @@ export class Accounts extends DurableObject {
     return this.sql.exec('SELECT group_id FROM memberships WHERE user_id = ? UNION SELECT group_id FROM former WHERE user_id = ?', userId, userId).toArray().map((r) => r.group_id);
   }
 
-  /** From a group stored before `former` existed: who was in it. Returns those whose account no longer exists. */
-  noteFormer(groupId, userIds, secret) {
-    if (secret) this.renewInvitations(groupId, secret);
-    return userIds.filter((id) => {
+  /**
+   * From a group stored by version 1.5.0 or older: who was in it (returned as `gone`: those whose account no longer
+   * exists). Its open invitations all had the group's one link: each gets a secret of its own (`secrets`).
+   */
+  adoptGroup(groupId, userIds) {
+    const gone = userIds.filter((id) => {
       if (!this.sql.exec('SELECT 1 FROM users WHERE id = ?', id).toArray().length) return true;
       this.dropMembership(id, groupId);
       return false;
     });
-  }
-
-  /** The group has a new invite link: open invitations by e-mail keep working. */
-  renewInvitations(groupId, secret) {
-    this.sql.exec('UPDATE invitations SET token = ? WHERE group_id = ?', `${groupId}.${secret}`, groupId);
+    const secrets = this.sql.exec('SELECT id FROM invitations WHERE group_id = ?', groupId).toArray().map(({ id }) => {
+      const secret = randomToken(18);
+      this.sql.exec('UPDATE invitations SET token = ? WHERE id = ?', `${groupId}.${secret}`, id);
+      return secret;
+    });
+    return { gone, secrets };
   }
 
   // ---- invitations by e-mail ----
 
   /**
    * Records an invitation. Always "ok" for the caller, so nobody can find out which addresses have an account;
-   * false only when over the rate limit. Otherwise { notify }: the invited account to tell right away, if any.
+   * false only when over the rate limit. Otherwise { notify, unused }: the invited account to tell right away, if any,
+   * and secrets that are not needed (any more), for the group to revoke.
    */
   invite({ fromId, emailHash, inv }) {
     if (!this.#allow('invite', [fromId])) return false;
     const target = this.sql.exec('SELECT id FROM users WHERE email_hash = ?', emailHash).toArray()[0];
-    if (target?.id === fromId) return { notify: null }; // oneself
-    if (target && this.sql.exec('SELECT 1 FROM memberships WHERE user_id = ? AND group_id = ?', target.id, inv.groupId).toArray().length) return { notify: null };
+    if (target?.id === fromId) return { notify: null, unused: [secretOf(inv.token)] }; // oneself
+    if (target && this.sql.exec('SELECT 1 FROM memberships WHERE user_id = ? AND group_id = ?', target.id, inv.groupId).toArray().length) return { notify: null, unused: [secretOf(inv.token)] };
     // Not taken up within 90 days: gone (they may never register).
-    this.sql.exec('DELETE FROM invitations WHERE created < ?', Date.now() - 90 * DAY);
+    this.sql.exec('DELETE FROM invitations WHERE created < ?', Date.now() - INVITE_DAYS * DAY);
     const pending = this.sql.exec('SELECT COUNT(*) AS n FROM invitations WHERE email_hash = ?', emailHash).one().n;
-    if (pending >= MAX_PENDING) return { notify: null };
+    if (pending >= MAX_PENDING) return { notify: null, unused: [secretOf(inv.token)] };
+    const before = this.sql.exec('SELECT token FROM invitations WHERE email_hash = ? AND group_id = ?', emailHash, inv.groupId).toArray();
     this.sql.exec(
       `INSERT INTO invitations (id, email_hash, group_id, token, member_id, member_name, from_name, group_name, emoji, color, created)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -215,19 +222,15 @@ export class Accounts extends DurableObject {
          emoji = excluded.emoji, color = excluded.color, created = excluded.created`,
       randomId(), emailHash, inv.groupId, inv.token, inv.memberId, inv.memberName, inv.fromName, inv.groupName, inv.emoji, inv.color, Date.now(),
     );
-    return { notify: target?.id ?? null };
+    return { notify: target?.id ?? null, unused: before.map((r) => secretOf(r.token)) };
   }
 
-  /** Open invitations for the user's address, newest first; ones for groups they are already in are dropped. */
+  /** Open invitations for the user's address, newest first, without groups they are already in. */
   invitations(userId) {
     const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
     if (!u) return [];
-    this.sql.exec(
-      'DELETE FROM invitations WHERE email_hash = ? AND group_id IN (SELECT group_id FROM memberships WHERE user_id = ?)',
-      u.email_hash, userId,
-    );
     return this.sql
-      .exec('SELECT * FROM invitations WHERE email_hash = ? ORDER BY created DESC', u.email_hash)
+      .exec('SELECT * FROM invitations WHERE email_hash = ? AND created >= ? AND group_id NOT IN (SELECT group_id FROM memberships WHERE user_id = ?) ORDER BY created DESC', u.email_hash, Date.now() - INVITE_DAYS * DAY, userId)
       .toArray()
       .map((r) => ({
         id: r.id, groupId: r.group_id, token: r.token, memberId: r.member_id, memberName: r.member_name,
@@ -235,12 +238,18 @@ export class Accounts extends DurableObject {
       }));
   }
 
-  /** Removes one invitation of the user's (declined), or all for a group (joined). */
+  /** Removes one invitation of the user's (declined), or the one for a group (joined, or no longer in it). Returns [{ groupId, secret }] for the groups to revoke. */
   dropInvitation(userId, { id = null, groupId = null }) {
     const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
-    if (!u) return;
-    if (id) this.sql.exec('DELETE FROM invitations WHERE email_hash = ? AND id = ?', u.email_hash, id);
-    if (groupId) this.sql.exec('DELETE FROM invitations WHERE email_hash = ? AND group_id = ?', u.email_hash, groupId);
+    if (!u) return [];
+    const list = this.sql.exec('SELECT id, group_id, token FROM invitations WHERE email_hash = ? AND (id = ? OR group_id = ?)', u.email_hash, id, groupId).toArray();
+    for (const r of list) this.sql.exec('DELETE FROM invitations WHERE id = ?', r.id);
+    return list.map((r) => ({ groupId: r.group_id, secret: secretOf(r.token) }));
+  }
+
+  /** The group ended these invitations. */
+  dropInvitations(groupId, secrets) {
+    for (const s of secrets) this.sql.exec('DELETE FROM invitations WHERE group_id = ? AND token = ?', groupId, `${groupId}.${s}`);
   }
 
   removeGroup(groupId) {
