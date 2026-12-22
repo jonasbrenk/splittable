@@ -60,8 +60,22 @@ export class Group extends DurableObject {
     this.#broadcast(version);
   }
 
-  #memberOf(userId) {
+  /** The account's member, also when removed from the group. */
+  #linkOf(userId) {
     return this.sql.exec('SELECT member_id FROM links WHERE user_id = ?', userId).toArray()[0]?.member_id ?? null;
+  }
+
+  /** The account's member while in the group. Removed (archived): no access at all, until invited again. */
+  #memberOf(userId, g = this.#load()?.g) {
+    const id = this.#linkOf(userId);
+    const m = id && g?.members.find((x) => x.id === id);
+    return m && !m.archived ? id : null;
+  }
+
+  /** Accounts whose members are in the group (true) or removed from it (false). */
+  #access(g) {
+    const archived = new Map(g.members.map((m) => [m.id, m.archived]));
+    return new Map(this.sql.exec('SELECT member_id, user_id FROM links').toArray().map((r) => [r.user_id, !archived.get(r.member_id)]));
   }
 
   #userOf(memberId) {
@@ -86,7 +100,13 @@ export class Group extends DurableObject {
 
   #view(g, version, me) {
     const claimed = new Set(this.sql.exec('SELECT member_id FROM links').toArray().map((r) => r.member_id));
-    return { ...g, members: g.members.map((m) => ({ ...m, claimed: claimed.has(m.id) })), me, version };
+    // Payment details only of those in the group.
+    const shown = (m) => {
+      if (!m.archived) return m;
+      const { pay, ...rest } = m;
+      return rest;
+    };
+    return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), me, version };
   }
 
   /** Moves data-URL photos out of the document into the photos table. */
@@ -113,14 +133,14 @@ export class Group extends DurableObject {
 
   get(userId) {
     const d = this.#load();
-    const me = d && this.#memberOf(userId);
+    const me = d && this.#memberOf(userId, d.g);
     return me ? this.#view(d.g, d.version, me) : null;
   }
 
   /** The group's version for a member; with `user`, their name and payment details follow their account first. */
   version(userId, user) {
     const d = this.#load();
-    const me = d && this.#memberOf(userId);
+    const me = d && this.#memberOf(userId, d.g);
     if (!me) return null;
     if (this.#profile(d.g, me, user)) this.#save(d.g, ++d.version);
     return d.version;
@@ -128,14 +148,16 @@ export class Group extends DurableObject {
 
   /**
    * Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. `events`: new
-   * expenses and payments, with the accounts of the other members they concern (to notify).
+   * expenses and payments, with the accounts of the other members they concern (to notify). `access`: accounts
+   * removed from the group or back in it ({ userId: true | false }).
    */
   ops(userId, ops) {
     const d = this.#load();
-    const me = d && this.#memberOf(userId);
+    const me = d && this.#memberOf(userId, d.g);
     if (!me) return { error: 'forbidden' };
     const rejected = [];
     const added = [];
+    const before = this.#access(d.g);
     let changed = false;
     this.ctx.storage.transactionSync(() => {
       for (const raw of ops.slice(0, 200)) {
@@ -165,7 +187,9 @@ export class Group extends DurableObject {
       }
       if (changed) this.#save(d.g, ++d.version);
     });
-    return { group: this.#view(d.g, d.version, me), rejected, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
+    const access = {};
+    for (const [userId, inGroup] of this.#access(d.g)) if (before.get(userId) !== inGroup) access[userId] = inGroup;
+    return { group: this.#view(d.g, d.version, me), rejected, access, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
   }
 
   /** Whom a new entry concerns, besides who entered it: { entry, users: [{ memberId, userId }] }. */
@@ -175,6 +199,7 @@ export class Group extends DurableObject {
     const members = new Set([entry.paidBy, ...Object.keys(entry.shares)]);
     if (entry.type === 'expense') for (const [m, v] of Object.entries(entry.split?.values ?? {})) if (!(v > 0)) members.delete(m);
     members.delete(me);
+    for (const m of g.members) if (m.archived) members.delete(m.id);
     const users = [...members].map((memberId) => ({ memberId, userId: this.#userOf(memberId) })).filter((u) => u.userId);
     return users.length ? { entry, users } : null;
   }
@@ -220,7 +245,7 @@ export class Group extends DurableObject {
       name: d.g.name,
       emoji: d.g.emoji,
       color: d.g.color,
-      member: !!this.#memberOf(userId),
+      member: !!this.#memberOf(userId, d.g),
       members: d.g.members.filter((m) => !m.archived).map((m) => ({ id: m.id, name: m.name, claimed: claimed.has(m.id) })),
     };
   }
@@ -229,8 +254,16 @@ export class Group extends DurableObject {
   join(secret, userId, { memberId, name, newId, user }) {
     const d = this.#load();
     if (!d || !this.#checkInvite(secret)) return { error: 'invite' };
-    const me = this.#memberOf(userId);
+    const me = this.#memberOf(userId, d.g);
     if (me) return { group: this.#view(d.g, d.version, me) };
+    const removed = this.#linkOf(userId);
+    if (removed) {
+      // Removed and invited again: back as before, with their entries.
+      d.g.members.find((m) => m.id === removed).archived = false;
+      this.#profile(d.g, removed, user);
+      this.#save(d.g, ++d.version);
+      return { group: this.#view(d.g, d.version, removed) };
+    }
     let id = memberId;
     if (id) {
       const m = d.g.members.find((x) => x.id === id && !x.archived);

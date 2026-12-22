@@ -137,6 +137,11 @@ export class Accounts extends DurableObject {
     this.sql.exec('INSERT OR IGNORE INTO memberships VALUES (?, ?, ?)', userId, groupId, Date.now());
   }
 
+  /** Removed from the group (they can be invited again). */
+  dropMembership(userId, groupId) {
+    this.sql.exec('DELETE FROM memberships WHERE user_id = ? AND group_id = ?', userId, groupId);
+  }
+
   // ---- invitations by e-mail ----
 
   /**

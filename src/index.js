@@ -238,8 +238,12 @@ async function api(request, env, ctx, path) {
         op.rates = r.rates;
         op.tables = r.tables;
       }
-      const { events, ...r } = await stub.ops(uid, b.ops);
+      const { events, access, ...r } = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');
+      // Removed members lose the group (and can be invited again); restored ones get it back.
+      for (const [userId, inGroup] of Object.entries(access ?? {})) {
+        await (inGroup ? accounts(env).addMembership(userId, gid) : accounts(env).dropMembership(userId, gid));
+      }
       if (events?.length) ctx.waitUntil(deliver(accounts(env), new URL(request.url).origin, gid, entryMessages(r.group, events)));
       return json(r, { headers });
     }
