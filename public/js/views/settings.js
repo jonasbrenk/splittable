@@ -341,7 +341,7 @@ export default {
     let saveSimplify = null;
     root.querySelector('[data-simplify]').addEventListener('change', (e) => {
       const on = e.target.checked;
-      toast(on ? 'Schulden vereinfacht' : 'Schulden nicht vereinfacht');
+      toast(on ? 'Schulden vereinfacht' : 'Vereinfachung aus');
       // Saved once the switch has moved: saving re-renders the page, which would cut its animation short.
       clearTimeout(saveSimplify);
       saveSimplify = setTimeout(() => store.updateGroup(g.id, { simplify: on }), 320);
