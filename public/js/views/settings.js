@@ -2,7 +2,7 @@
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, groupTile, owed, GROUP_COLORS } from '../ui/bits.js';
-import { balances, involved, pairwise, settle } from '../core/balances.js';
+import { balances, involved } from '../core/balances.js';
 import { store } from '../store.js';
 import { openSheet } from '../ui/sheet.js';
 import { confirmDanger } from '../ui/confirm.js';
@@ -341,11 +341,7 @@ export default {
     let saveSimplify = null;
     root.querySelector('[data-simplify]').addEventListener('change', (e) => {
       const on = e.target.checked;
-      // What it changes here, as the number of transfers to settle up.
-      const simple = settle(balances(g)).length;
-      const direct = pairwise(g).length;
-      const [n, m] = on ? [simple, direct] : [direct, simple];
-      toast(`Vereinfachen ${on ? 'an' : 'aus'}${n !== m ? ` · ${n} statt ${m} Überweisungen` : ''}`);
+      toast(on ? 'Schulden vereinfacht' : 'Schulden nicht vereinfacht');
       // Saved once the switch has moved: saving re-renders the page, which would cut its animation short.
       clearTimeout(saveSimplify);
       saveSimplify = setTimeout(() => store.updateGroup(g.id, { simplify: on }), 320);
