@@ -358,7 +358,7 @@ export default {
     // Loaded ahead, so a tap opens the share sheet right away (iOS allows it only directly on the tap).
     store.invite(g.id).catch(() => {});
     const share = async (url) => {
-      if (await shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable (Link gilt einmal, nur für dich):`, url })) store.inviteUsed(g.id);
+      if (await shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable:`, url })) store.inviteUsed(g.id);
     };
     on('[data-share]', (e) =>
       busy(e.currentTarget, async () => {
