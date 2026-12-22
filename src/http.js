@@ -7,11 +7,15 @@ export class HttpError extends Error {
   }
 }
 
-export const json = (data, init = {}) =>
-  new Response(JSON.stringify(data), {
-    ...init,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...init.headers },
-  });
+/** `headers`: an object; a list as value (cookies) sends one header each. */
+export function json(data, { headers = {}, ...init } = {}) {
+  const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  for (const [k, v] of Object.entries(headers)) {
+    if (Array.isArray(v)) for (const x of v) h.append(k, x);
+    else h.set(k, v);
+  }
+  return new Response(JSON.stringify(data), { ...init, headers: h });
+}
 
 export async function body(request, max = 8_000_000) {
   const len = Number(request.headers.get('content-length') ?? 0);

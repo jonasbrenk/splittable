@@ -1,13 +1,13 @@
 // Accounts Durable Object (one instance): users, sessions, group memberships, login rate limits.
 // Password hashing runs here because Durable Objects have enough CPU time for it.
 import { DurableObject } from 'cloudflare:workers';
-import { hashPassword, randomId, randomToken, same, sha256 } from './crypto.js';
+import { hashPassword, plainCode, randomId, randomToken, recoveryCode, same, sha256 } from './crypto.js';
 import { vapidKeys } from './push.js';
 import { deliver } from './notify.js';
 
 const DAY = 86_400_000;
 const SESSION_DAYS = 365;
-const LIMITS = { login: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY] };
+const LIMITS = { login: [10, 15 * 60_000], recover: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY] };
 const MAX_PENDING = 30; // open invitations per e-mail address
 const INVITE_DAYS = 90; // open invitations by e-mail; as in group.js
 const secretOf = (token) => token.slice(token.indexOf('.') + 1);
@@ -38,6 +38,10 @@ export class Accounts extends DurableObject {
       -- The session a device's subscription belongs to: it ends with it. Own table: older code keeps working.
       CREATE TABLE IF NOT EXISTS push_session (endpoint TEXT PRIMARY KEY, session TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS push_mute (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
+      -- Devices an account has signed in on (a cookie of their own): not locked out when others try its password.
+      CREATE TABLE IF NOT EXISTS devices (token_hash TEXT NOT NULL, user_id TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (token_hash, user_id));
+      -- For a forgotten password: one code per account, used once.
+      CREATE TABLE IF NOT EXISTS recovery (user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       -- How to pay someone back (shown to the members of their groups). Own table: older code keeps working.
       CREATE TABLE IF NOT EXISTS user_pay (user_id TEXT PRIMARY KEY, paypal TEXT, iban TEXT);
@@ -47,19 +51,27 @@ export class Accounts extends DurableObject {
     }
   }
 
-  /** Counts an attempt; false when over the limit. */
+  /** Counts an attempt; false when over the limit (those are not counted: the limit ends by itself). */
   #allow(kind, keys) {
     const [max, window] = LIMITS[kind];
     const now = Date.now();
     this.sql.exec('DELETE FROM attempts WHERE at < ?', now - DAY);
-    let ok = true;
-    for (const k of keys) {
-      const key = `${kind}:${k}`;
-      const n = this.sql.exec('SELECT COUNT(*) AS n FROM attempts WHERE key = ? AND at > ?', key, now - window).one().n;
-      if (n >= max) ok = false;
-      this.sql.exec('INSERT INTO attempts (key, at) VALUES (?, ?)', key, now);
-    }
-    return ok;
+    const all = keys.map((k) => `${kind}:${k}`);
+    if (all.some((key) => this.sql.exec('SELECT COUNT(*) AS n FROM attempts WHERE key = ? AND at > ?', key, now - window).one().n >= max)) return false;
+    for (const key of all) this.sql.exec('INSERT INTO attempts (key, at) VALUES (?, ?)', key, now);
+    return true;
+  }
+
+  /** This device has signed in to the account: the token for its cookie (the one it has, `deviceHash`, stays: null). */
+  async trust(userId, deviceHash = null) {
+    const known = deviceHash && this.sql.exec('SELECT 1 FROM devices WHERE token_hash = ?', deviceHash).toArray().length;
+    const token = known ? null : randomToken();
+    const hash = known ? deviceHash : await sha256(token);
+    const now = Date.now();
+    this.sql.exec('INSERT OR REPLACE INTO devices VALUES (?, ?, ?)', hash, userId, now);
+    this.sql.exec('DELETE FROM devices WHERE seen < ?', now - SESSION_DAYS * DAY);
+    this.sql.exec('DELETE FROM devices WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM devices WHERE user_id = ? ORDER BY seen DESC, rowid DESC LIMIT 20)', userId, userId);
+    return token;
   }
 
   #session(userId, remember) {
@@ -78,7 +90,7 @@ export class Accounts extends DurableObject {
     const u = this.sql.exec('SELECT u.id, u.name, p.paypal, p.iban FROM users u LEFT JOIN user_pay p ON p.user_id = u.id WHERE u.id = ?', id).toArray()[0];
     if (!u) return null;
     const muted = this.sql.exec('SELECT group_id FROM push_mute WHERE user_id = ?', id).toArray().map((r) => r.group_id);
-    return { id: u.id, name: u.name, paypal: u.paypal ?? null, iban: u.iban ?? null, muted };
+    return { id: u.id, name: u.name, paypal: u.paypal ?? null, iban: u.iban ?? null, muted, recovery: this.hasRecovery(id) };
   }
 
   async register({ emailHash, password, name, ip, remember }) {
@@ -90,9 +102,11 @@ export class Accounts extends DurableObject {
     return { user: this.#user(id), token: await this.#session(id, remember) };
   }
 
-  async login({ emailHash, password, ip, remember }) {
-    if (!this.#allow('login', [ip, emailHash])) return { error: 'limit' };
+  async login({ emailHash, password, ip, remember, deviceHash = null }) {
     const row = this.sql.exec('SELECT * FROM users WHERE email_hash = ?', emailHash).toArray()[0];
+    // A device the account has signed in on has a limit of its own, so nobody can lock its owner out by wrong tries.
+    const known = row && deviceHash && this.sql.exec('SELECT 1 FROM devices WHERE token_hash = ? AND user_id = ?', deviceHash, row.id).toArray().length;
+    if (!this.#allow('login', known ? [`${deviceHash}:${row.id}`] : [ip, emailHash])) return { error: 'limit' };
     // Same work for unknown e-mails, so timing does not reveal which addresses exist.
     const pw = await hashPassword(password, row?.pw_salt ?? DUMMY.salt, row?.pw_iter ?? DUMMY.iterations);
     if (!row || !same(pw.hash, row.pw_hash)) return { error: 'wrong' };
@@ -130,6 +144,7 @@ export class Accounts extends DurableObject {
   logoutAll(userId) {
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
     this.sql.exec('DELETE FROM push_subs WHERE user_id = ?', userId);
+    this.sql.exec('DELETE FROM devices WHERE user_id = ?', userId);
     this.#endPush();
   }
 
@@ -152,8 +167,43 @@ export class Accounts extends DurableObject {
     return check && same(check.hash, row.pw_hash) ? 'ok' : 'wrong';
   }
 
-  /** New password; every other device is signed out (whoever knew the old one). */
-  async changePassword({ userId, old, password, ip, tokenHash }) {
+  hasRecovery(userId) {
+    return this.sql.exec('SELECT 1 FROM recovery WHERE user_id = ?', userId).toArray().length > 0;
+  }
+
+  /** A new recovery code (needs the password: whoever only has an open session must not get in for good). Replaces the last one. */
+  async createRecovery({ userId, password, ip }) {
+    const r = await this.checkPassword({ userId, password, ip });
+    if (r !== 'ok') return { error: r };
+    const code = recoveryCode();
+    const hash = await sha256(plainCode(code));
+    this.sql.exec('INSERT OR REPLACE INTO recovery VALUES (?, ?, ?)', userId, hash, Date.now());
+    return { code, user: this.#user(userId) };
+  }
+
+  /** New password by recovery code: the code is used up, all devices are signed out, this one is signed in. */
+  async recover({ emailHash, code, password, ip, remember }) {
+    // Only per address: a limit per account would let others block it, and the code cannot be guessed.
+    if (!this.#allow('recover', [ip])) return { error: 'limit' };
+    const codeHash = await sha256(plainCode(code));
+    const find = () => {
+      const r = this.sql.exec('SELECT u.id, r.code_hash FROM users u JOIN recovery r ON r.user_id = u.id WHERE u.email_hash = ?', emailHash).toArray()[0];
+      return r && same(r.code_hash, codeHash) ? r.id : null;
+    };
+    if (!find()) return { error: 'wrong' };
+    const pw = await hashPassword(password);
+    const id = find(); // again: used meanwhile?
+    if (!id) return { error: 'wrong' };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec('DELETE FROM recovery WHERE user_id = ?', id);
+      this.sql.exec('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', pw.hash, pw.salt, pw.iterations, id);
+      this.logoutAll(id);
+    });
+    return { user: this.#user(id), token: await this.#session(id, remember) };
+  }
+
+  /** New password; every other device is signed out (whoever knew the old one), and the recovery code ends (they may have made it). */
+  async changePassword({ userId, old, password, ip, tokenHash, deviceHash = null }) {
     const r = await this.checkPassword({ userId, password: old, ip });
     if (r !== 'ok') return { error: r };
     const pw = await hashPassword(password);
@@ -162,7 +212,9 @@ export class Accounts extends DurableObject {
     // Also devices not yet linked to a session (subscribed before 1.5.3); this one is linked again at its next start.
     this.sql.exec('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_session)', userId);
     this.#endPush();
-    return { ok: true };
+    this.sql.exec('DELETE FROM devices WHERE user_id = ? AND token_hash != ?', userId, deviceHash ?? '');
+    this.sql.exec('DELETE FROM recovery WHERE user_id = ?', userId);
+    return { user: this.#user(userId) };
   }
 
   /**
@@ -173,7 +225,7 @@ export class Accounts extends DurableObject {
     const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
     if (!u) return;
     this.ctx.storage.transactionSync(() => {
-      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
+      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former', 'devices', 'recovery']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
       this.#endPush();
       this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
       this.sql.exec('DELETE FROM users WHERE id = ?', userId);

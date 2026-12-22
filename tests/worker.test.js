@@ -66,15 +66,19 @@ async function worker(other = null) {
     env.GROUPS = ns(Group);
   }
   const later = [];
-  let cookie = '';
-  const call = async (method, path, body) => {
-    const headers = { origin: 'https://app.test', host: 'app.test', ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) };
+  const jar = new Map();
+  const call = async (method, path, body, extra = {}) => {
+    const headers = { origin: 'https://app.test', host: 'app.test', ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...extra, ...(body ? { 'content-type': 'application/json' } : {}) };
     const res = await w.fetch(new Request(`https://app.test${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil: (p) => later.push(p) });
-    const set = res.headers.get('set-cookie');
-    if (set) cookie = set.split(';')[0];
+    for (const set of res.headers.getSetCookie()) {
+      const [k, v] = set.split(';')[0].split(/=(.*)/s);
+      if (/Max-Age=0/.test(set)) jar.delete(k);
+      else jar.set(k, v);
+    }
     return { status: res.status, data: await res.json().catch(() => null) };
   };
   call.env = env;
+  call.jar = jar;
   call.settled = () => Promise.all(later.splice(0));
   return call;
 }
@@ -653,4 +657,89 @@ test('worker: who left comes back only themselves; without an account members ca
   await b('DELETE', '/api/me', { password: 'tester-passwort' });
   assert.deepEqual((await archive(a, 'benb000001', false)).data.rejected, []);
   assert.deepEqual([(await ben()).archived, (await ben()).claimed, (await ben()).pay], [false, false, undefined]);
+});
+
+test('worker: wrong tries by others do not lock out a device that has signed in before', async () => {
+  const pw = 'tester-passwort';
+  const login = (call, password, ip) => call('POST', '/api/auth/login', { email: 'a@x.de', password }, { 'cf-connecting-ip': ip });
+  const a = await worker();
+  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: pw });
+  await a('POST', '/api/auth/logout');
+  assert.ok(a.jar.has('__Host-sfd'));
+  const evil = await worker(a);
+  for (let i = 0; i < 10; i++) assert.equal((await login(evil, 'falsch-falsch', `9.9.9.${i}`)).status, 401);
+  assert.equal((await login(evil, pw, '9.9.9.99')).status, 429); // unknown device: still limited
+  assert.equal((await login(a, pw, '1.1.1.1')).status, 200);
+  // The device has a limit of its own.
+  for (let i = 0; i < 9; i++) await login(a, 'falsch-falsch', `1.1.2.${i}`);
+  assert.equal((await login(a, pw, '1.1.1.1')).status, 429);
+  // Another account's device does not count.
+  const b = await worker(a);
+  await b('POST', '/api/auth/register', { name: 'Ben', email: 'b@x.de', password: pw });
+  assert.equal((await login(b, pw, '2.2.2.2')).status, 429);
+  // Tries over the limit are not counted, so it ends 15 minutes after the last one that was.
+  const realNow = Date.now;
+  Date.now = () => realNow() + 16 * 60_000;
+  try {
+    assert.equal((await login(evil, pw, '9.9.9.99')).status, 200);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('worker: devices: noted for sessions from before, not without "stay signed in", gone with a new password', async () => {
+  const a = await worker();
+  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
+  const count = () => a.env.ACCOUNTS.get('global').sql.exec('SELECT COUNT(*) AS n FROM devices').one().n;
+  a.jar.delete('__Host-sfd');
+  a.env.ACCOUNTS.get('global').sql.exec('DELETE FROM devices');
+  await a('GET', '/api/groups');
+  assert.ok(a.jar.has('__Host-sfd') && a.jar.has('__Host-sf'));
+  await a('GET', '/api/groups');
+  assert.equal(count(), 1);
+  const b = await worker(a);
+  await b('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort', remember: false });
+  await b('GET', '/api/groups');
+  assert.ok(!b.jar.has('__Host-sfd'));
+  const c = await worker(a);
+  await c('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort' });
+  assert.equal(count(), 2);
+  await a('POST', '/api/auth/password', { old: 'tester-passwort', password: 'neues-passwort' });
+  assert.equal(count(), 1);
+});
+
+test('worker: a forgotten password: new one by recovery code, once', async () => {
+  const a = await worker();
+  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
+  const make = (password) => a('POST', '/api/auth/recovery-code', { password });
+  const recover = (call, code, password, email = 'a@x.de') => call('POST', '/api/auth/recover', { email, code, password });
+  assert.equal((await a('GET', '/api/me')).data.user.recovery, false);
+  assert.equal((await make('falsch-falsch')).status, 401);
+  const first = (await make('tester-passwort')).data.code;
+  const r = await make('tester-passwort');
+  assert.match(r.data.code, /^([0-9A-Z]{5}-){3}[0-9A-Z]{5}$/);
+  assert.equal(r.data.user.recovery, true);
+  const sql = a.env.ACCOUNTS.get('global').sql;
+  assert.ok(!JSON.stringify(sql.exec('SELECT * FROM recovery').toArray()).includes(r.data.code.replaceAll('-', '')));
+
+  const b = await worker(a);
+  assert.equal((await recover(b, first, 'neues-passwort')).status, 401); // replaced
+  assert.equal((await recover(b, r.data.code, 'neues-passwort', 'x@x.de')).status, 401);
+  assert.equal((await recover(b, r.data.code, 'kurz')).status, 400);
+  // As typed by hand, and twice at once: works once.
+  const typed = r.data.code.toLowerCase().replaceAll('-', ' ').replaceAll('0', 'o').replaceAll('1', 'l');
+  const c = await worker(a);
+  const both = await Promise.all([recover(b, typed, 'neues-passwort'), recover(c, typed, 'neues-passwort')]);
+  assert.deepEqual(both.map((x) => x.status).sort(), [200, 401]);
+  const inside = both[0].status === 200 ? b : c;
+  assert.equal((await inside('GET', '/api/me')).data.user.recovery, false);
+  assert.equal((await a('GET', '/api/me')).status, 401); // signed out everywhere else
+  assert.equal((await a('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort' })).status, 401);
+  // A new password ends the code: whoever knew the old one may have made it.
+  const last = (await inside('POST', '/api/auth/recovery-code', { password: 'neues-passwort' })).data.code;
+  const changed = await inside('POST', '/api/auth/password', { old: 'neues-passwort', password: 'drittes-passwort' });
+  assert.equal(changed.data.user.recovery, false);
+  assert.equal((await recover(a, last, 'viertes-passwort')).status, 401);
+  await inside('DELETE', '/api/me', { password: 'drittes-passwort' });
+  for (const t of ['devices', 'recovery', 'sessions']) assert.equal(sql.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n, 0, t);
 });

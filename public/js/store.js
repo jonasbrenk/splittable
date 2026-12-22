@@ -183,8 +183,12 @@ async function flush() {
 
 async function pull() {
   pullInvitations();
-  const { groups } = await api('/groups');
+  const { groups, recovery } = await api('/groups');
   let dirty = false;
+  if (user && recovery !== undefined && user.recovery !== recovery) {
+    user = { ...user, recovery }; // made or used on another device
+    dirty = true;
+  }
   for (const { id, version } of groups) {
     if (server[id]?.version === version || outbox.some((o) => o.gid === id)) continue;
     const before = server[id];
@@ -380,6 +384,19 @@ export const store = {
     await signedIn((await api('/auth/login', { method: 'POST', body: { email, password, remember } })).user, remember);
     rememberLogin(email);
   },
+  /** New password by recovery code (signs in here, and out everywhere else). */
+  async recover(email, code, password, remember = true) {
+    await beforeSignIn();
+    await signedIn((await api('/auth/recover', { method: 'POST', body: { email, code, password, remember } })).user, remember);
+    rememberLogin(email);
+  },
+  /** A new recovery code, shown once (the server keeps only a hash). */
+  async createRecoveryCode(password) {
+    const r = await api('/auth/recovery-code', { method: 'POST', body: { password } });
+    user = r.user;
+    changed();
+    return r.code;
+  },
   async logout() {
     markLogout(true);
     await endSession();
@@ -402,7 +419,11 @@ export const store = {
     changed();
     sync();
   },
-  changePassword: (old, password) => api('/auth/password', { method: 'POST', body: { old, password } }),
+  async changePassword(old, password) {
+    const r = await api('/auth/password', { method: 'POST', body: { old, password } });
+    if (r.user) user = r.user;
+    changed();
+  },
   /** Deletes the account (see the server: groups only I use go with it); this device is signed out. */
   async deleteAccount(password) {
     await api('/me', { method: 'DELETE', body: { password } });
