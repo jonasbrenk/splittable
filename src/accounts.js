@@ -31,12 +31,12 @@ export class Accounts extends DurableObject {
       CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs(user_id);
       CREATE TABLE IF NOT EXISTS push_mute (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      -- How to pay someone back (shown to the members of their groups). Own table: older code keeps working.
+      CREATE TABLE IF NOT EXISTS user_pay (user_id TEXT PRIMARY KEY, paypal TEXT, iban TEXT);
     `);
-    const has = (table, col) => this.sql.exec(`PRAGMA table_info(${table})`).toArray().some((c) => c.name === col);
-    if (!has('sessions', 'remember')) this.sql.exec('ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 1');
-    // How to pay someone back (shown to the members of their groups).
-    if (!has('users', 'paypal')) this.sql.exec('ALTER TABLE users ADD COLUMN paypal TEXT');
-    if (!has('users', 'iban')) this.sql.exec('ALTER TABLE users ADD COLUMN iban TEXT');
+    if (!this.sql.exec('PRAGMA table_info(sessions)').toArray().some((c) => c.name === 'remember')) {
+      this.sql.exec('ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 1');
+    }
   }
 
   /** Counts an attempt; false when over the limit. */
@@ -64,7 +64,7 @@ export class Accounts extends DurableObject {
   }
 
   #user(id) {
-    const u = this.sql.exec('SELECT id, name, paypal, iban FROM users WHERE id = ?', id).toArray()[0];
+    const u = this.sql.exec('SELECT u.id, u.name, p.paypal, p.iban FROM users u LEFT JOIN user_pay p ON p.user_id = u.id WHERE u.id = ?', id).toArray()[0];
     if (!u) return null;
     const muted = this.sql.exec('SELECT group_id FROM push_mute WHERE user_id = ?', id).toArray().map((r) => r.group_id);
     return { id: u.id, name: u.name, paypal: u.paypal ?? null, iban: u.iban ?? null, muted };
@@ -115,8 +115,11 @@ export class Accounts extends DurableObject {
   /** Name and payment details (`null`: none); only the fields given change. */
   update(userId, { name, paypal, iban }) {
     if (name !== undefined) this.sql.exec('UPDATE users SET name = ? WHERE id = ?', name, userId);
-    if (paypal !== undefined) this.sql.exec('UPDATE users SET paypal = ? WHERE id = ?', paypal, userId);
-    if (iban !== undefined) this.sql.exec('UPDATE users SET iban = ? WHERE id = ?', iban, userId);
+    if (paypal !== undefined || iban !== undefined) {
+      this.sql.exec('INSERT OR IGNORE INTO user_pay (user_id) VALUES (?)', userId);
+      if (paypal !== undefined) this.sql.exec('UPDATE user_pay SET paypal = ? WHERE user_id = ?', paypal, userId);
+      if (iban !== undefined) this.sql.exec('UPDATE user_pay SET iban = ? WHERE user_id = ?', iban, userId);
+    }
     return this.#user(userId);
   }
 
@@ -203,6 +206,8 @@ export class Accounts extends DurableObject {
   /** A device's subscription now belongs to this user (also when someone else used the device before). */
   subscribe(userId, { endpoint, p256dh, auth }) {
     this.sql.exec('INSERT OR REPLACE INTO push_subs VALUES (?, ?, ?, ?, ?)', endpoint, userId, p256dh, auth, Date.now());
+    // At most 10 devices per account (the oldest goes).
+    this.sql.exec('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY created DESC LIMIT 10)', userId, userId);
   }
 
   unsubscribe(userId, endpoint) {
