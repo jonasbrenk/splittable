@@ -329,7 +329,7 @@ test('worker: only who made the group deletes it; the others leave (settled), th
   assert.equal((await a('GET', `/api/groups/${gid}`)).status, 404);
 });
 
-test('worker: storage is freed: replaced photos a week later, a deleted group at once, expired sessions', async () => {
+test('worker: storage is freed: replaced photos and deleted groups at once, expired sessions', async () => {
   const realNow = Date.now;
   let skew = 0;
   Date.now = () => realNow() + skew;
@@ -345,20 +345,18 @@ test('worker: storage is freed: replaced photos a week later, a deleted group at
     let n = 0;
     const update = (patch) => call('POST', `/api/groups/${gid}/ops`, { ops: [{ id: `opphoto0${++n}`, at: new Date().toISOString(), type: 'group.update', patch }] });
 
-    await update({ photo: png }); // replaced
-    assert.equal(photos().length, 2);
-    skew = 2 * 86_400_000;
-    await update({ name: 'T2' }); // the old one is noticed as unused, kept for now (an undo still finds it)
-    assert.equal(photos().length, 2);
-    skew = 10 * 86_400_000;
-    await update({ name: 'T3' });
+    await update({ photo: png }); // replaced: the old one goes at once
     assert.equal(photos().length, 1);
-    assert.ok(!photos().includes(first[0]), 'the replaced one went, the shown one stayed');
-    assert.equal((await call('GET', `/api/groups/${gid}`)).data.group.photo.endsWith(photos()[0]), true);
+    assert.ok(!photos().includes(first[0]));
+    assert.ok((await call('GET', `/api/groups/${gid}`)).data.group.photo.endsWith(photos()[0]));
+    // An app that was offline meanwhile sends the old link: no photo rather than a broken one.
+    const stale = await update({ photo: `/api/groups/${gid}/photos/${first[0]}` });
+    assert.equal(stale.data.group.photo, null);
+    assert.equal(photos().length, 0);
 
     // Deleted: nothing of it is left, and later requests get a clean "not found".
     assert.equal((await call('DELETE', `/api/groups/${gid}`)).status, 200);
-    for (const t of ['doc', 'links', 'ops', 'photos', 'invite', 'unused', 'meta']) assert.equal(sql.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n, 0, t);
+    for (const t of ['doc', 'links', 'ops', 'photos', 'invite']) assert.equal(sql.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n, 0, t);
     assert.equal((await call('GET', `/api/groups/${gid}`)).status, 404);
 
     // Sessions not used for a year go when someone signs in.

@@ -8,7 +8,6 @@ import { randomId, randomToken, same } from './crypto.js';
 
 const DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s;
 const PHOTO_URL = /\/photos\/([a-f0-9]{20})/g;
-const DAY = 86_400_000;
 
 export class Group extends DurableObject {
   constructor(ctx, env) {
@@ -27,9 +26,6 @@ export class Group extends DurableObject {
       CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS invite (k TEXT PRIMARY KEY, secret TEXT NOT NULL);
-      -- Photos no longer in the group (replaced, removed), since when; when that was last looked at (meta).
-      CREATE TABLE IF NOT EXISTS unused (id TEXT PRIMARY KEY, since INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
     `);
   }
 
@@ -125,28 +121,21 @@ export class Group extends DurableObject {
     return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), owner: this.#owner(), me, version };
   }
 
-  /**
-   * Deletes photos the group no longer shows, a week after they went (an undo, also from an app that was offline,
-   * still finds them). Looks at most once a day.
-   */
+  /** Deletes the photos the group no longer shows (replaced, removed): at once, nothing keeps them. */
   #collectPhotos(g) {
-    const now = Date.now();
-    if (now - (this.sql.exec("SELECT v FROM meta WHERE k = 'photos'").toArray()[0]?.v ?? 0) < DAY) return;
-    this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('photos', ?)", now);
     const used = new Set([...JSON.stringify(g).matchAll(PHOTO_URL)].map((m) => m[1]));
-    for (const { id } of this.sql.exec('SELECT id FROM photos').toArray()) {
-      if (used.has(id)) this.sql.exec('DELETE FROM unused WHERE id = ?', id);
-      else this.sql.exec('INSERT OR IGNORE INTO unused VALUES (?, ?)', id, now);
-    }
-    for (const { id } of this.sql.exec('SELECT id FROM unused WHERE since < ?', now - 7 * DAY).toArray()) {
-      this.sql.exec('DELETE FROM photos WHERE id = ?', id);
-      this.sql.exec('DELETE FROM unused WHERE id = ?', id);
-    }
+    for (const { id } of this.sql.exec('SELECT id FROM photos').toArray()) if (!used.has(id)) this.sql.exec('DELETE FROM photos WHERE id = ?', id);
   }
 
-  /** Moves data-URL photos out of the document into the photos table. */
+  /**
+   * Moves data-URL photos out of the document into the photos table. A link to a photo this group does not have (any
+   * more: e.g. from an app that was offline while it was replaced): none.
+   */
   #storePhotos(gid, value) {
-    const m = typeof value === 'string' && value.match(DATA_URL);
+    if (typeof value !== 'string') return value;
+    const link = value.match(/^\/api\/groups\/([a-z0-9]+)\/photos\/([a-f0-9]{20})$/);
+    if (link) return link[1] === gid && this.sql.exec('SELECT 1 FROM photos WHERE id = ?', link[2]).toArray().length ? value : null;
+    const m = value.match(DATA_URL);
     if (!m) return value;
     const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
     if (bytes.length > 1_800_000) throw new OpError('photo size');
@@ -194,6 +183,7 @@ export class Group extends DurableObject {
     const added = [];
     const before = this.#access(d.g);
     let changed = false;
+    let photos = false; // an op set a photo: old ones may be unused now
     this.ctx.storage.transactionSync(() => {
       for (const raw of ops.slice(0, 200)) {
         if (!raw || typeof raw.id !== 'string' || this.sql.exec('SELECT 1 FROM ops WHERE id = ?', raw.id).toArray().length) continue;
@@ -207,6 +197,7 @@ export class Group extends DurableObject {
             throw new OpError('claimed');
           }
           if (op.type === 'member.update' && op.patch?.archived && op.memberId === this.#owner()) throw new OpError('owner');
+          if (op.patch?.photo !== undefined || op.input?.photo !== undefined) photos = true;
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
           const isNew = (op.type === 'expense.save' || op.type === 'payment.add') && !d.g.expenses.some((e) => e.id === op.input?.id);
@@ -223,7 +214,7 @@ export class Group extends DurableObject {
       }
       if (changed) {
         this.#save(d.g, ++d.version);
-        this.#collectPhotos(d.g);
+        if (photos) this.#collectPhotos(d.g);
       }
     });
     const access = {};
