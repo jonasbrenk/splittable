@@ -263,6 +263,11 @@ export class Group extends DurableObject {
             throw new OpError('claimed');
           }
           if (op.type === 'member.update' && op.patch?.archived && op.memberId === this.#owner(d.g)) throw new OpError('owner');
+          // With an account they come back only themselves, by a new invite link (join): it shows the group their payment details.
+          if (op.type === 'member.update' && op.patch && 'archived' in op.patch && !op.patch.archived && d.g.members.find((m) => m.id === op.memberId)?.archived
+            && this.sql.exec('SELECT 1 FROM links WHERE member_id = ?', op.memberId).toArray().length) {
+            throw new OpError('consent');
+          }
           if (op.patch?.photo !== undefined || op.input?.photo !== undefined) photos = true;
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };

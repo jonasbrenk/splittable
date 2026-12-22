@@ -278,7 +278,7 @@ async function api(request, env, ctx, path) {
       }
       const { events, access, revoked, ...r } = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');
-      // Removed members lose the group (and can be invited again); restored ones get it back.
+      // Removed members lose the group (and can be invited again).
       for (const [userId, inGroup] of Object.entries(access ?? {})) {
         await (inGroup ? accounts(env).addMembership(userId, gid) : accounts(env).dropMembership(userId, gid));
         if (!inGroup) await dropInvitation(env, userId, { groupId: gid }); // an old one would let them back in

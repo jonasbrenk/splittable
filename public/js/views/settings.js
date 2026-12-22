@@ -81,6 +81,20 @@ function addSheet(g, m = null) {
   });
 }
 
+/** Shares an invite link: the one kept ready, else a new one. */
+async function shareInvite(g) {
+  const share = async (url) => {
+    if (await shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable:`, url })) store.inviteUsed(g.id);
+  };
+  const ready = store.inviteLink(g.id);
+  if (ready) return share(ready);
+  try {
+    await share(await store.invite(g.id));
+  } catch (err) {
+    toastError(err);
+  }
+}
+
 /** Who made the group may delete it (no owner yet: a group not yet at the server, made here). */
 const isOwner = (g) => !g.owner || g.owner === store.me(g.id);
 
@@ -98,7 +112,10 @@ function memberSheet(g, m) {
             ? ''
             : html`<li><button class="row" data-act="rename">${icon('pencil')}<span class="row-main row-title">Umbenennen</span></button></li>
                 ${m.archived || !EMAIL_INVITES ? '' : html`<li><button class="row" data-act="invite">${icon('userPlus')}<span class="row-main row-title">Per E-Mail einladen</span></button></li>`}`}
-        ${m.archived
+        ${m.archived && m.claimed
+          ? // They decide themselves: back only by a link (the server refuses anything else).
+            html`<li><button class="row" data-act="link">${icon('share')}<span class="row-main"><span class="row-title">Einladungslink teilen</span><span class="sub">Damit kann ${m.name} zurückkommen</span></span></button></li>`
+          : m.archived
           ? html`<li><button class="row" data-act="restore">${icon('userPlus')}<span class="row-main row-title">Wiederherstellen</span></button></li>`
           : m.id === me || m.id === g.owner
             ? '' // I leave the group myself; who made it cannot be removed
@@ -113,6 +130,7 @@ function memberSheet(g, m) {
           close();
           if (act === 'profile') navigate('/profil');
           if (act === 'invite') addSheet(g, m);
+          if (act === 'link') shareInvite(g);
           if (act === 'rename') {
             const name = await promptText({ title: 'Name', value: m.name });
             if (name) store.updateMember(g.id, m.id, { name });
@@ -358,20 +376,7 @@ export default {
     });
     // Loaded ahead, so a tap opens the share sheet right away (iOS allows it only directly on the tap).
     store.invite(g.id).catch(() => {});
-    const share = async (url) => {
-      if (await shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable:`, url })) store.inviteUsed(g.id);
-    };
-    on('[data-share]', (e) =>
-      busy(e.currentTarget, async () => {
-        const ready = store.inviteLink(g.id);
-        if (ready) return share(ready);
-        try {
-          await share(await store.invite(g.id));
-        } catch (err) {
-          toastError(err);
-        }
-      }),
-    );
+    on('[data-share]', (e) => busy(e.currentTarget, () => shareInvite(g)));
 
     const name = root.querySelector('[data-name]');
     const saveName = () => name.value.trim() && name.value.trim() !== g.name && store.updateGroup(g.id, { name: name.value.trim() });

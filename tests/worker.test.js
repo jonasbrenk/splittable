@@ -295,11 +295,11 @@ test('worker: a removed member loses the group (and payment details) until invit
   assert.equal(back.data.group.me, 'luis000001');
   assert.equal((await b('GET', `/api/groups/${gid}`)).data.group.members.find((m) => m.id === 'meme000001').pay.iban, 'DE89370400440532013000');
   assert.deepEqual((await b('GET', '/api/groups')).data.groups.map((x) => x.id), [gid]);
-  // Removed and restored by a member: access follows.
+  // Removed again: a member cannot just put him back.
   await archive('oparch0002', true);
   assert.deepEqual((await b('GET', '/api/groups')).data.groups, []);
-  await archive('oparch0003', false);
-  assert.equal((await b('GET', `/api/groups/${gid}`)).status, 200);
+  assert.deepEqual((await archive('oparch0003', false)).data.rejected, ['oparch0003']);
+  assert.equal((await b('GET', `/api/groups/${gid}`)).status, 404);
 });
 
 test('worker: only who made the group deletes it; the others leave (settled), the maker cannot be removed', async () => {
@@ -464,7 +464,8 @@ test('worker: a removed member never takes over the group, also not once back', 
   await archive(a, 'benb000001');
   assert.equal((await a('DELETE', '/api/me', gone)).status, 200);
   assert.equal((await c('GET', `/api/groups/${gid}`)).data.group.owner, 'cemc000001');
-  await archive(c, 'benb000001', false);
+  const back = (await c('POST', `/api/groups/${gid}/invite`)).data.path.split('/').pop();
+  assert.equal((await b('POST', `/api/join/${back}`, {})).status, 200);
   assert.equal((await b('GET', `/api/groups/${gid}`)).data.group.owner, 'cemc000001');
   assert.equal((await b('DELETE', `/api/groups/${gid}`)).status, 403);
   assert.equal((await c('DELETE', `/api/groups/${gid}`)).status, 200);
@@ -567,14 +568,14 @@ test('worker: an invite link lets one person in, once', async () => {
   await a('POST', `/api/groups/${gid}/invite-email`, { email: 'ben@x.de' }); // in the group already: nothing stays open
   assert.equal(open(), 1);
 
-  // Sent by someone who is then removed: ends with them. Put back by a member with an invitation still open: ends too.
+  // Sent by someone who is then removed: ends with them. Back by a link with an invitation still open: ends too.
   await b('POST', `/api/groups/${gid}/invite-email`, { email });
   assert.equal((await mine()).length, 1);
   await archive(a, 'benb000001');
   assert.equal((await mine()).length, 0);
   await a('POST', `/api/groups/${gid}/invite-email`, { email: 'ben@x.de' });
   const [ben] = (await b('GET', '/api/invitations')).data.invitations;
-  await archive(a, 'benb000001', false);
+  assert.equal((await b('POST', `/api/join/${await newLink()}`, {})).status, 200);
   await archive(c, 'benb000001');
   assert.equal((await b('POST', `/api/join/${ben.token}`, {})).status, 404);
   assert.equal(open(), 0);
@@ -631,4 +632,25 @@ test('worker: many changes at once are all saved; too much is put off (5xx), not
   assert.equal((await a('POST', `/api/groups/${gid}/ops`, { ops: many })).data.group.name, 'Letzte');
   assert.equal((await a('POST', `/api/groups/${gid}/ops`, { ops: ops(2001) })).status, 503);
   assert.equal((await a('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'opbig00001', x: 'a'.repeat(8_100_000) }] })).status, 503);
+});
+
+test('worker: who left comes back only themselves; without an account members can restore', async () => {
+  const gid = 'grptrio008';
+  const { a, b, newLink, archive } = await trio(gid);
+  const ben = async () => (await a('GET', `/api/groups/${gid}`)).data.group.members.find((m) => m.id === 'benb000001');
+  assert.equal((await b('POST', `/api/groups/${gid}/leave`)).status, 200);
+  assert.equal((await archive(a, 'benb000001', false)).data.rejected.length, 1);
+  await b('GET', '/api/groups');
+  assert.equal((await b('GET', `/api/groups/${gid}`)).status, 404);
+  assert.deepEqual([(await ben()).archived, (await ben()).claimed, (await ben()).pay], [true, true, undefined]);
+  assert.equal((await b('POST', `/api/join/${await newLink()}`, {})).status, 200);
+  assert.equal((await ben()).pay.iban, 'DE89370400440532013000');
+  // Nobody's account: removed and restored as before, also once the account is deleted.
+  await a('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'opadd00001', at: new Date().toISOString(), type: 'member.add', member: { id: 'dora000001', name: 'Dora' } }] });
+  await archive(a, 'dora000001');
+  assert.deepEqual((await archive(a, 'dora000001', false)).data.rejected, []);
+  await b('POST', `/api/groups/${gid}/leave`);
+  await b('DELETE', '/api/me', { password: 'tester-passwort' });
+  assert.deepEqual((await archive(a, 'benb000001', false)).data.rejected, []);
+  assert.deepEqual([(await ben()).archived, (await ben()).claimed, (await ben()).pay], [false, false, undefined]);
 });
