@@ -18,6 +18,7 @@ import { ratesFor } from '../core/rates.js';
 import { formatMoney } from '../core/money.js';
 import { el } from '../ui/html.js';
 import { pushSupported } from '../push.js';
+import { quickSwitch, switchAttrs } from '../ui/switch.js';
 
 export function swatches(selected) {
   return html`<div class="swatches" role="radiogroup" aria-label="Farbe">
@@ -216,14 +217,14 @@ export default {
           <li>
             <label class="row">
               <span class="row-main"><span class="row-title">Schulden vereinfachen</span><span class="sub">Weniger Überweisungen</span></span>
-              <input type="checkbox" class="switch" data-simplify ${g.simplify === false ? '' : 'checked'}>
+              <input type="checkbox" ${switchAttrs(`simplify-${g.id}`, g.simplify !== false)}>
             </label>
           </li>
           ${pushSupported() && Notification.permission === 'granted'
             ? html`<li>
                 <label class="row">
                   <span class="row-main row-title">Mitteilungen</span>
-                  <input type="checkbox" class="switch" data-mute ${store.muted(g.id) ? '' : 'checked'}>
+                  <input type="checkbox" ${switchAttrs(`mute-${g.id}`, !store.muted(g.id))}>
                 </label>
               </li>`
             : ''}
@@ -371,21 +372,13 @@ export default {
     name.addEventListener('change', saveName);
     name.addEventListener('keydown', (e) => e.key === 'Enter' && name.blur());
 
-    let saveSimplify = null;
-    root.querySelector('[data-simplify]').addEventListener('change', (e) => {
-      const on = e.target.checked;
-      toast(on ? 'Schulden vereinfacht' : 'Vereinfachung aufgehoben');
-      // Saved once the switch has moved: saving re-renders the page, which would cut its animation short.
-      clearTimeout(saveSimplify);
-      saveSimplify = setTimeout(() => store.updateGroup(g.id, { simplify: on }), 320);
+    quickSwitch(root, `simplify-${g.id}`, {
+      done: (on) => toast(on ? 'Schulden vereinfacht' : 'Vereinfachung aufgehoben'),
+      save: (on) => store.updateGroup(g.id, { simplify: on }),
     });
-    let saveMute = null;
-    root.querySelector('[data-mute]')?.addEventListener('change', (e) => {
-      const on = e.target.checked;
-      toast(on ? 'Mitteilungen aktiviert' : 'Gruppe stummgeschaltet');
-      // As with simplifying: saved once the switch has moved (saving re-renders the page).
-      clearTimeout(saveMute);
-      saveMute = setTimeout(() => store.setMuted(g.id, !on), 320);
+    quickSwitch(root, `mute-${g.id}`, {
+      done: (on) => toast(on ? 'Mitteilungen aktiviert' : 'Gruppe stummgeschaltet'),
+      save: (on) => store.setMuted(g.id, !on),
     });
     root.querySelectorAll('[data-color]').forEach((b) => b.addEventListener('click', () => store.updateGroup(g.id, { color: b.dataset.color })));
     root.querySelectorAll('[data-member]').forEach((b) => b.addEventListener('click', () => memberSheet(g, store.member(g, b.dataset.member))));

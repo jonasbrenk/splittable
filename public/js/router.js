@@ -98,9 +98,18 @@ function render(dir, keepY, swiped = false) {
   const update = () => {
     current?.cleanup?.();
     const root = app();
-    // Keep already-loaded images (e.g. the group photo) so a refresh never makes them flash.
+    // Keep already-loaded images (e.g. the group photo) so a refresh never makes them flash, and elements marked
+    // data-keep (switches: a running animation goes on).
     const loaded = new Map([...root.querySelectorAll('img')].filter((i) => i.complete).map((i) => [i.getAttribute('src'), i]));
+    const kept = new Map([...root.querySelectorAll('[data-keep]')].map((e) => [e.dataset.keep, e]));
     root.innerHTML = view.render(ctx);
+    for (const el of root.querySelectorAll('[data-keep]')) {
+      const old = kept.get(el.dataset.keep);
+      if (!old) continue;
+      old.className = el.className;
+      if ('checked' in el) old.checked = el.checked;
+      el.replaceWith(old);
+    }
     for (const img of root.querySelectorAll('img')) {
       const old = loaded.get(img.getAttribute('src'));
       if (old) {

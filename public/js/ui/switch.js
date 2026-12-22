@@ -1,40 +1,70 @@
-// A switch whose position is saved over the network (push on/off, a group muted). It moves at once and shows a
-// spinner in its knob while saving; it can be flipped again meanwhile and the last position is what gets saved.
-// On failure it goes back to the saved position. The state lives here, keyed, so a re-render (e.g. after the store
-// changed) shows it unchanged: render with switchAttrs, wire with savedSwitch.
+// Switches that save something. Render with switchAttrs, wire with quickSwitch or savedSwitch.
+// - The position the user chose is kept here (keyed) until saved, so a re-render in between (the store changed,
+//   e.g. an answer from the server) shows that position, never the old one.
+// - The element itself survives re-renders (data-keep, see router.js), so its animation is never cut.
 import { raw } from './html.js';
 
-const flights = new Map(); // key → { want, saved }
+const intents = new Map(); // key → position chosen, not yet saved (quick switches)
+const flights = new Map(); // key → { want, saved, running } (switches saved over the network)
+const timers = new Map();
 
-/** Attributes for the <input class="switch">: its position (the wanted one while saving) and the spinner. */
+/** Attributes for <input type="checkbox">: its position (the chosen one until saved) and, while saving, the spinner. */
 export function switchAttrs(key, saved) {
   const f = flights.get(key);
-  const on = f ? f.want : saved;
-  return raw(`data-switch="${key}" ${on ? 'checked' : ''} class="switch ${f ? 'saving' : ''}"`);
+  const on = f ? f.want : intents.has(key) ? intents.get(key) : saved;
+  return raw(`data-switch="${key}" data-keep="switch-${key}" ${on ? 'checked' : ''} class="switch ${f ? 'saving' : ''}"`);
+}
+
+const input = (root, key) => root.querySelector(`[data-switch="${key}"]`);
+
+/**
+ * Saved on the device and synced in the background (store): `done(on)` right away (e.g. a toast); `save(on)` a moment
+ * later, only for the last position when flipped quickly.
+ */
+export function quickSwitch(root, key, { save, done }) {
+  const el = input(root, key);
+  if (!el) return;
+  // A property, not addEventListener: the element is kept across re-renders and wired again each time.
+  el.onchange = () => {
+    const on = el.checked;
+    intents.set(key, on);
+    done?.(on);
+    clearTimeout(timers.get(key));
+    timers.set(
+      key,
+      setTimeout(() => {
+        intents.delete(key);
+        save(on);
+      }, 320),
+    );
+  };
 }
 
 /**
- * `save(on)` resolves once saved (throws to fail); `done(on)` after the last one, `failed(err)` when it went back.
- * `saved()`: the position saved now.
+ * Saved over the network (needs it, can fail): a spinner in the knob until saved; it can be flipped again meanwhile,
+ * the last position is saved. `save(on)` resolves once saved (throws to fail; the first call runs right in the tap,
+ * as permission prompts need); `done(on)` after the last one; `failed(err)` when it went back. `saved()`: the
+ * position saved now.
  */
 export function savedSwitch(root, key, { saved, save, done, failed }) {
-  const input = root.querySelector(`[data-switch="${key}"]`);
-  input?.addEventListener('change', () => {
+  const el = input(root, key);
+  if (!el) return;
+  el.onchange = () => {
     const f = flights.get(key) ?? { saved: saved(), running: false };
-    f.want = input.checked;
+    f.want = el.checked;
     flights.set(key, f);
     if (!f.running) run(key, f, { save, done, failed });
     show(key);
-  });
+  };
 }
 
-/** The switch as it is in the page now (a re-render may have replaced it). */
+/** The switch as it is in the page now. */
 function show(key) {
-  const input = document.querySelector(`[data-switch="${key}"]`);
+  const el = input(document, key);
+  if (!el) return;
   const f = flights.get(key);
-  if (!input) return;
-  input.classList.toggle('saving', !!f);
-  if (f) input.checked = f.want;
+  el.classList.toggle('saving', !!f);
+  if (f) el.checked = f.want;
 }
 
 async function run(key, f, { save, done, failed }) {
@@ -42,7 +72,7 @@ async function run(key, f, { save, done, failed }) {
   try {
     while (f.want !== f.saved) {
       const target = f.want;
-      await save(target); // the first call runs right in the tap (permission prompts need that)
+      await save(target);
       f.saved = target;
     }
     flights.delete(key);
@@ -50,10 +80,10 @@ async function run(key, f, { save, done, failed }) {
     done?.(f.saved);
   } catch (err) {
     flights.delete(key);
-    const input = document.querySelector(`[data-switch="${key}"]`);
-    if (input) {
-      input.classList.remove('saving');
-      input.checked = f.saved;
+    const el = input(document, key);
+    if (el) {
+      el.classList.remove('saving');
+      el.checked = f.saved;
     }
     failed?.(err);
   }
