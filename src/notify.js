@@ -1,6 +1,6 @@
 // Push notifications: what to tell whom about a change, and sending it to every device they allowed.
 import { formatMoney } from '../public/js/core/money.js';
-import { send } from './push.js';
+import { send, vapidAuth } from './push.js';
 
 /**
  * The messages for new entries (events from Group.ops): to each member concerned, in their own words.
@@ -27,17 +27,24 @@ export function entryMessages(g, events) {
 
 /**
  * Sends each { userId, message } to the user's devices, unless they muted `groupId`. Subscriptions the push service
- * says have ended are dropped. Never throws (runs after the response, see ctx.waitUntil).
+ * says have ended are dropped. Run by the Accounts object (Accounts.notify): encrypting costs about 1 ms of CPU per
+ * device, too much for a Worker on the free plan (10 ms). Never throws.
  */
 export async function deliver(accounts, origin, groupId, items) {
   try {
     if (!items.length) return;
     const vapid = await accounts.vapid();
+    const auths = new Map(); // one signed header per push service
+    const auth = (endpoint) => {
+      const service = new URL(endpoint).origin;
+      if (!auths.has(service)) auths.set(service, vapidAuth(endpoint, vapid, origin));
+      return auths.get(service);
+    };
     const gone = [];
     await Promise.all(
       items.map(async ({ userId, message }) => {
         const subs = await accounts.pushTargets([userId], groupId);
-        const results = await Promise.all(subs.map((s) => send(s, message, vapid, origin)));
+        const results = await Promise.all(subs.map(async (s) => send(s, message, await auth(s.endpoint))));
         results.forEach((r, i) => r === 'gone' && gone.push(subs[i].endpoint));
       }),
     );

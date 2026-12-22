@@ -7,20 +7,30 @@ import { balances } from '../public/js/core/balances.js';
 import { randomId, randomToken, same } from './crypto.js';
 
 const DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s;
+const PHOTO_URL = /\/photos\/([a-f0-9]{20})/g;
+const DAY = 86_400_000;
 
 export class Group extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.#schema();
+    // Keep-alive pings are answered without waking the object.
+    if (ctx.setWebSocketAutoResponse) ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  /** The tables (made on start, and again after the group was deleted). */
+  #schema() {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS doc (k TEXT PRIMARY KEY, json TEXT NOT NULL, version INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS links (member_id TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL);
       CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS invite (k TEXT PRIMARY KEY, secret TEXT NOT NULL);
+      -- Photos no longer in the group (replaced, removed), since when; when that was last looked at (meta).
+      CREATE TABLE IF NOT EXISTS unused (id TEXT PRIMARY KEY, since INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
     `);
-    // Keep-alive pings are answered without waking the object.
-    if (ctx.setWebSocketAutoResponse) ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
   /** WebSocket from an app (the Worker has checked the account is a member): tells it of each new version. */
@@ -115,6 +125,25 @@ export class Group extends DurableObject {
     return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), owner: this.#owner(), me, version };
   }
 
+  /**
+   * Deletes photos the group no longer shows, a week after they went (an undo, also from an app that was offline,
+   * still finds them). Looks at most once a day.
+   */
+  #collectPhotos(g) {
+    const now = Date.now();
+    if (now - (this.sql.exec("SELECT v FROM meta WHERE k = 'photos'").toArray()[0]?.v ?? 0) < DAY) return;
+    this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('photos', ?)", now);
+    const used = new Set([...JSON.stringify(g).matchAll(PHOTO_URL)].map((m) => m[1]));
+    for (const { id } of this.sql.exec('SELECT id FROM photos').toArray()) {
+      if (used.has(id)) this.sql.exec('DELETE FROM unused WHERE id = ?', id);
+      else this.sql.exec('INSERT OR IGNORE INTO unused VALUES (?, ?)', id, now);
+    }
+    for (const { id } of this.sql.exec('SELECT id FROM unused WHERE since < ?', now - 7 * DAY).toArray()) {
+      this.sql.exec('DELETE FROM photos WHERE id = ?', id);
+      this.sql.exec('DELETE FROM unused WHERE id = ?', id);
+    }
+  }
+
   /** Moves data-URL photos out of the document into the photos table. */
   #storePhotos(gid, value) {
     const m = typeof value === 'string' && value.match(DATA_URL);
@@ -192,7 +221,10 @@ export class Group extends DurableObject {
           this.sql.exec('INSERT INTO ops VALUES (?, ?)', op.id, now.getTime());
         }
       }
-      if (changed) this.#save(d.g, ++d.version);
+      if (changed) {
+        this.#save(d.g, ++d.version);
+        this.#collectPhotos(d.g);
+      }
     });
     const access = {};
     for (const [userId, inGroup] of this.#access(d.g)) if (before.get(userId) !== inGroup) access[userId] = inGroup;
@@ -212,14 +244,14 @@ export class Group extends DurableObject {
   }
 
   /** Deletes the group for everyone: only who made it. 'forbidden' if not a member, 'owner' if someone else. */
-  destroy(userId) {
+  async destroy(userId) {
     const me = this.#memberOf(userId);
     if (!me) return 'forbidden';
     if (me !== this.#owner()) return 'owner';
-    this.ctx.storage.transactionSync(() => {
-      for (const t of ['doc', 'links', 'ops', 'photos', 'invite']) this.sql.exec(`DELETE FROM ${t}`);
-    });
     for (const ws of this.ctx.getWebSockets?.() ?? []) ws.close(1000, 'deleted');
+    // All of its storage is freed (photos included); the empty tables are made again for requests still coming in.
+    await this.ctx.storage.deleteAll();
+    this.#schema();
     return null;
   }
 

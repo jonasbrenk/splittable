@@ -34,6 +34,9 @@ function storage() {
         return cursor([], Number(st.run(...p).changes));
       },
     },
+    async deleteAll() {
+      for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) db.exec(`DROP TABLE "${name}"`);
+    },
     transactionSync(fn) {
       db.exec('BEGIN');
       try {
@@ -324,4 +327,50 @@ test('worker: only who made the group deletes it; the others leave (settled), th
 
   assert.equal((await a('DELETE', `/api/groups/${gid}`)).status, 200);
   assert.equal((await a('GET', `/api/groups/${gid}`)).status, 404);
+});
+
+test('worker: storage is freed: replaced photos a week later, a deleted group at once, expired sessions', async () => {
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  try {
+    const call = await worker();
+    await call('POST', '/api/auth/register', { name: 'Jonas', email: 'p@x.de', password: 'tester-passwort' });
+    const gid = 'grpphoto01';
+    const png = 'data:image/png;base64,' + Buffer.from('fake-png-bytes').toString('base64');
+    await call('POST', '/api/groups', { group: { id: gid, name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', photo: png, members: [{ id: 'meme000001', name: 'J' }] }, meId: 'meme000001' });
+    const sql = call.env.GROUPS.get(gid).sql;
+    const photos = () => sql.exec('SELECT id FROM photos').toArray().map((r) => r.id);
+    const first = photos();
+    let n = 0;
+    const update = (patch) => call('POST', `/api/groups/${gid}/ops`, { ops: [{ id: `opphoto0${++n}`, at: new Date().toISOString(), type: 'group.update', patch }] });
+
+    await update({ photo: png }); // replaced
+    assert.equal(photos().length, 2);
+    skew = 2 * 86_400_000;
+    await update({ name: 'T2' }); // the old one is noticed as unused, kept for now (an undo still finds it)
+    assert.equal(photos().length, 2);
+    skew = 10 * 86_400_000;
+    await update({ name: 'T3' });
+    assert.equal(photos().length, 1);
+    assert.ok(!photos().includes(first[0]), 'the replaced one went, the shown one stayed');
+    assert.equal((await call('GET', `/api/groups/${gid}`)).data.group.photo.endsWith(photos()[0]), true);
+
+    // Deleted: nothing of it is left, and later requests get a clean "not found".
+    assert.equal((await call('DELETE', `/api/groups/${gid}`)).status, 200);
+    for (const t of ['doc', 'links', 'ops', 'photos', 'invite', 'unused', 'meta']) assert.equal(sql.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n, 0, t);
+    assert.equal((await call('GET', `/api/groups/${gid}`)).status, 404);
+
+    // Sessions not used for a year go when someone signs in.
+    const acc = call.env.ACCOUNTS.get('global').sql;
+    const sessions = () => acc.exec('SELECT COUNT(*) AS n FROM sessions').one().n;
+    const other = await worker(call);
+    await other('POST', '/api/auth/login', { email: 'p@x.de', password: 'tester-passwort' });
+    assert.equal(sessions(), 2);
+    skew += 400 * 86_400_000;
+    await other('POST', '/api/auth/login', { email: 'p@x.de', password: 'tester-passwort' });
+    assert.equal(sessions(), 1);
+  } finally {
+    Date.now = realNow;
+  }
 });

@@ -3,6 +3,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { hashPassword, randomId, randomToken, same, sha256 } from './crypto.js';
 import { vapidKeys } from './push.js';
+import { deliver } from './notify.js';
 
 const DAY = 86_400_000;
 const SESSION_DAYS = 365;
@@ -19,6 +20,7 @@ export class Accounts extends DurableObject {
         pw_salt TEXT NOT NULL, pw_iter INTEGER NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS sessions_seen ON sessions(seen);
       CREATE TABLE IF NOT EXISTS memberships (user_id TEXT NOT NULL, group_id TEXT NOT NULL, joined INTEGER NOT NULL, PRIMARY KEY (user_id, group_id));
       CREATE TABLE IF NOT EXISTS attempts (key TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS attempts_key ON attempts(key, at);
@@ -58,6 +60,8 @@ export class Accounts extends DurableObject {
     const token = randomToken();
     return sha256(token).then((h) => {
       const now = Date.now();
+      // Expired ones (any account's) go now: one not used again would otherwise stay forever.
+      this.sql.exec('DELETE FROM sessions WHERE seen < ? OR (remember = 0 AND seen < ?)', now - SESSION_DAYS * DAY, now - 2 * DAY);
       this.sql.exec('INSERT INTO sessions (token_hash, user_id, created, seen, remember) VALUES (?, ?, ?, ?, ?)', h, userId, now, now, remember ? 1 : 0);
       return token;
     });
@@ -153,6 +157,8 @@ export class Accounts extends DurableObject {
     const target = this.sql.exec('SELECT id FROM users WHERE email_hash = ?', emailHash).toArray()[0];
     if (target?.id === fromId) return { notify: null }; // oneself
     if (target && this.sql.exec('SELECT 1 FROM memberships WHERE user_id = ? AND group_id = ?', target.id, inv.groupId).toArray().length) return { notify: null };
+    // Not taken up within 90 days: gone (they may never register).
+    this.sql.exec('DELETE FROM invitations WHERE created < ?', Date.now() - 90 * DAY);
     const pending = this.sql.exec('SELECT COUNT(*) AS n FROM invitations WHERE email_hash = ?', emailHash).one().n;
     if (pending >= MAX_PENDING) return { notify: null };
     this.sql.exec(
@@ -232,6 +238,11 @@ export class Accounts extends DurableObject {
   /** Ended subscriptions (the push service said so). */
   dropSubs(endpoints) {
     for (const e of endpoints) this.sql.exec('DELETE FROM push_subs WHERE endpoint = ?', e);
+  }
+
+  /** Push messages ({ userId, message }) to the users' devices (see notify.js). */
+  notify(origin, groupId, items) {
+    return deliver(this, origin, groupId, items);
   }
 
   mute(userId, groupId, muted) {

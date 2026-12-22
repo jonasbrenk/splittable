@@ -80,15 +80,15 @@ export async function encrypt(text, { p256dh, auth }, fixed = null) {
 }
 
 /**
- * Sends `message` (JSON: title, body, url) to one subscription. Resolves to 'ok', 'gone' (subscription ended: drop
- * it) or 'failed'.
+ * Sends `message` (JSON: title, body, url) to one subscription, with the VAPID header for its push service
+ * (vapidAuth). Resolves to 'ok', 'gone' (subscription ended: drop it) or 'failed'.
  */
-export async function send(sub, message, vapid, subject) {
+export async function send(sub, message, authorization) {
   try {
     const res = await fetch(sub.endpoint, {
       method: 'POST',
       headers: {
-        authorization: await vapidAuth(sub.endpoint, vapid, subject),
+        authorization,
         'content-encoding': 'aes128gcm',
         'content-type': 'application/octet-stream',
         ttl: String(24 * 3600),

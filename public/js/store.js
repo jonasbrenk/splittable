@@ -280,13 +280,13 @@ export const store = {
     addEventListener('online', () => sync());
     addEventListener('offline', () => setOnline(false));
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
-    // Changes by others arrive live (a new version → sync). Without a connection, every 20 s; with it, every 2 min
-    // to be safe.
+    // Changes by others arrive live (a new version → sync). Without a connection, every 20 s; with it, every 5 min
+    // to be safe (each check asks every group: kept rare, for the free plan's requests per day).
     live.start((gid, version) => server[gid]?.version !== version && sync());
     let tick = 0;
     setInterval(() => {
       tick++;
-      if (document.visibilityState === 'visible' && (!live.connected() || tick % 6 === 0)) sync();
+      if (document.visibilityState === 'visible' && (!live.connected() || tick % 15 === 0)) sync();
     }, 20_000);
     watch();
     sync();

@@ -4,7 +4,7 @@ import { Group } from './group.js';
 import { rates, ratesInto, fillRates, retarget } from './rates.js';
 import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
-import { deliver, entryMessages } from './notify.js';
+import { entryMessages } from './notify.js';
 import { pushService } from './push.js';
 import { iban as checkIban, paypalName } from '../public/js/core/pay.js';
 
@@ -254,7 +254,7 @@ async function api(request, env, ctx, path) {
       for (const [userId, inGroup] of Object.entries(access ?? {})) {
         await (inGroup ? accounts(env).addMembership(userId, gid) : accounts(env).dropMembership(userId, gid));
       }
-      if (events?.length) ctx.waitUntil(deliver(accounts(env), new URL(request.url).origin, gid, entryMessages(r.group, events)));
+      if (events?.length) ctx.waitUntil(accounts(env).notify(new URL(request.url).origin, gid, entryMessages(r.group, events)));
       return json(r, { headers });
     }
     if (rest === '/live' && method === 'GET') {
@@ -293,7 +293,7 @@ async function api(request, env, ctx, path) {
       if (!ok) throw new HttpError(429, 'Tageslimit für Einladungen erreicht. Morgen geht es wieder.');
       if (ok.notify) {
         const message = { title: p.name, body: `${s.user.name} lädt dich in die Gruppe ein`, url: '/', tag: `i-${gid}` };
-        ctx.waitUntil(deliver(accounts(env), new URL(request.url).origin, null, [{ userId: ok.notify, message }]));
+        ctx.waitUntil(accounts(env).notify(new URL(request.url).origin, null, [{ userId: ok.notify, message }]));
       }
       return json({ ok: true }, { headers });
     }
