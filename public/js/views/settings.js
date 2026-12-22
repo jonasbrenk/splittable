@@ -250,8 +250,7 @@ export default {
                   <li>
                     <button class="row" data-member="${m.id}">
                       ${avatar(m, 'sm')}
-                      <span class="row-main"><span class="row-title">${m.name}</span><span class="sub">Entfernt · bleibt in den Ausgaben</span></span>
-                      ${icon('chevron', 'row-chevron')}
+                      <span class="row-main row-title">${m.name}</span>
                     </button>
                   </li>`,
               )}
