@@ -257,3 +257,39 @@ test('worker: payment details reach the group; push to the members concerned, no
     globalThis.fetch = saved;
   }
 });
+
+test('worker: a removed member loses the group (and payment details) until invited again', async () => {
+  const a = await worker();
+  const b = await worker(a);
+  await a('POST', '/api/auth/register', { name: 'Jonas', email: 'a@x.de', password: 'tester-passwort' });
+  await b('POST', '/api/auth/register', { name: 'Luis', email: 'b@x.de', password: 'tester-passwort' });
+  const gid = 'grptest0005';
+  await a('POST', '/api/groups', { group: { id: gid, name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', members: [{ id: 'meme000001', name: 'J' }, { id: 'luis000001', name: 'L' }] }, meId: 'meme000001' });
+  await a('PATCH', '/api/me', { iban: 'DE89370400440532013000' });
+  await b('PATCH', '/api/me', { paypal: 'LuisW' });
+  const link = (await a('POST', `/api/groups/${gid}/invite`)).data.path.split('/').pop();
+  await b('POST', `/api/join/${link}`, { memberId: 'luis000001' });
+  const at = new Date().toISOString();
+  const archive = (id, archived) => a('POST', `/api/groups/${gid}/ops`, { ops: [{ id, at, type: 'member.update', memberId: 'luis000001', patch: { archived } }] });
+
+  assert.deepEqual((await archive('oparch0001', true)).data.rejected, []);
+  // Luis: nothing any more.
+  assert.equal((await b('GET', `/api/groups/${gid}`)).status, 404);
+  assert.deepEqual((await b('GET', '/api/groups')).data.groups, []);
+  assert.equal((await b('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'opluis0001', at, type: 'group.update', patch: { name: 'X' } }] })).status, 404);
+  assert.equal((await b('PUT', `/api/groups/${gid}/push`, { muted: true })).status, 404);
+  // The group no longer shows his payment details.
+  const g = (await a('GET', `/api/groups/${gid}`)).data.group;
+  assert.equal(g.members.find((m) => m.id === 'luis000001').pay, undefined);
+  // Invited again by link: back, as the same member.
+  const back = await b('POST', `/api/join/${link}`, {});
+  assert.equal(back.status, 200);
+  assert.equal(back.data.group.me, 'luis000001');
+  assert.equal((await b('GET', `/api/groups/${gid}`)).data.group.members.find((m) => m.id === 'meme000001').pay.iban, 'DE89370400440532013000');
+  assert.deepEqual((await b('GET', '/api/groups')).data.groups.map((x) => x.id), [gid]);
+  // Removed and restored by a member: access follows.
+  await archive('oparch0002', true);
+  assert.deepEqual((await b('GET', '/api/groups')).data.groups, []);
+  await archive('oparch0003', false);
+  assert.equal((await b('GET', `/api/groups/${gid}`)).status, 200);
+});
