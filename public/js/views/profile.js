@@ -3,10 +3,10 @@ import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar } from '../ui/bits.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
 import { promptText } from '../ui/pickers.js';
 import { openSheet } from '../ui/sheet.js';
 import { toast } from '../ui/toast.js';
+import { confirmDanger } from '../ui/confirm.js';
 import { VERSION } from '../version.js';
 import { checkForUpdates } from '../update.js';
 import { isInstalled, openInstall } from '../ui/install.js';
@@ -93,9 +93,28 @@ export default {
       title.textContent = 'Nach Updates suchen';
       btn.disabled = false;
     });
-    on('[data-logout]', async () => {
-      await store.logout();
-      navigate('/willkommen', { replace: true, dir: 'down' });
+    on('[data-logout]', async (e) => {
+      const btn = e.currentTarget;
+      const title = btn.querySelector('.row-title');
+      btn.disabled = true;
+      // Unsaved changes would be lost: try to save them first.
+      if (store.pending()) {
+        title.textContent = 'Wird gespeichert …';
+        await store.sync();
+      }
+      const left = store.pending();
+      title.textContent = 'Abmelden';
+      btn.disabled = false;
+      const ok = await confirmDanger({
+        title: 'Abmelden?',
+        text: left ? `${left === 1 ? 'Eine Änderung ist' : `${left} Änderungen sind`} noch nicht gespeichert und ${left === 1 ? 'geht' : 'gehen'} verloren.` : '',
+        ok: 'Abmelden',
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      title.textContent = 'Wird abgemeldet …';
+      await store.logout(); // shows the welcome page (app.js)
+      toast('Abgemeldet');
     });
   },
 };

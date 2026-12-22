@@ -1076,6 +1076,10 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 }
 .switch:checked { background: var(--pos); }
 .switch:checked::after { transform: translateX(20px); }
+/* Pressed: the knob stretches towards where it will go (as on iOS). */
+.switch::after { transition: transform 0.3s var(--spring), width 0.2s var(--spring); }
+.switch:active::after { width: 33px; }
+.switch:checked:active::after { transform: translateX(14px); }
 @media (prefers-color-scheme: dark) { .switch:not(:checked) { background: var(--surface-3); } }
 .settings label.row .row-main .sub { white-space: normal; }
 
