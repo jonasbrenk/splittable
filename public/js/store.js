@@ -15,6 +15,7 @@ let server = {}; // gid → group as last confirmed by the server
 let outbox = []; // { id, gid, kind: 'create' | 'op', ... }
 let order = []; // group ids, newest first
 let invitations = []; // invitations by e-mail to groups I am not in yet (from the server, not kept on the device)
+let mutes = {}; // gid → muted: set here, not yet at the server (sent with every sync, works offline)
 const views = new Map(); // gid → group with pending ops applied
 const fresh = new Map(); // gid → ids of entries others just added (highlighted once)
 let syncing = null;
@@ -25,7 +26,7 @@ const now = () => new Date().toISOString();
 
 function changed() {
   views.clear();
-  saving = (remember ? db.set('state', { user, server, outbox, order }) : db.clear()).catch(() => {});
+  saving = (remember ? db.set('state', { user, server, outbox, order, mutes }) : db.clear()).catch(() => {});
   watch();
   subs.forEach((fn) => fn());
 }
@@ -99,6 +100,7 @@ function sync() {
   syncing = (async () => {
     try {
       await flush();
+      await sendMutes();
       await pull();
       setOnline(true);
     } catch (err) {
@@ -106,7 +108,7 @@ function sync() {
       else if (!(err instanceof ApiError)) setOnline(false);
     } finally {
       syncing = null;
-      const more = again && outbox.length > 0 && online;
+      const more = again && (outbox.length > 0 || Object.keys(mutes).length > 0) && online;
       again = false;
       if (more) sync();
     }
@@ -191,6 +193,20 @@ async function pull() {
   if (dirty) changed();
 }
 
+/** Group mutes set on this device: to the server (a group I am no longer in: dropped). */
+async function sendMutes() {
+  for (const [gid, muted] of Object.entries(mutes)) {
+    try {
+      user = (await api(`/groups/${gid}/push`, { method: 'PUT', body: { muted } })).user;
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status === 401) throw err; // offline or signed out: next sync
+      if (err.status >= 500) continue;
+    }
+    if (mutes[gid] === muted) delete mutes[gid]; // unless changed again meanwhile
+    changed();
+  }
+}
+
 /** Entries someone else added since `before` (shown highlighted once). */
 function noteFresh(before, after) {
   const known = new Set(before.expenses.map((e) => e.id));
@@ -214,6 +230,7 @@ async function pullInvitations() {
 async function signedOut() {
   user = null;
   invitations = [];
+  mutes = {};
   fresh.clear();
   server = {};
   outbox = [];
@@ -251,7 +268,7 @@ export const store = {
 
   async init() {
     const saved = await db.get('state').catch(() => null);
-    if (saved) ({ user, server, outbox, order } = saved);
+    if (saved) ({ user, server, outbox, order, mutes = {} } = saved);
     if (!user) {
       // A session cookie may exist without local data (e.g. after reinstalling).
       try {
@@ -282,7 +299,7 @@ export const store = {
   online: () => online,
   /** The server refused something for now (an error on its side); it is sent again with every sync. */
   unsaved: () => unsaved,
-  pending: () => outbox.length,
+  pending: () => outbox.length + Object.keys(mutes).length,
   /** Entries others just added to the group, once (then forgotten). */
   takeFresh(gid) {
     const ids = fresh.get(gid) ?? [];
@@ -324,10 +341,12 @@ export const store = {
     changed();
     sync();
   },
-  /** Push messages about this group on or off (all my devices). */
-  async setMuted(gid, muted) {
-    user = (await api(`/groups/${gid}/push`, { method: 'PUT', body: { muted }, timeout: 10_000 })).user;
+  /** Push messages about this group muted (on all my devices): at once here, at the server with the next sync. */
+  muted: (gid) => (gid in mutes ? mutes[gid] : !!user?.muted?.includes(gid)),
+  setMuted(gid, muted) {
+    mutes[gid] = muted;
     changed();
+    sync();
   },
   changePassword: (old, password) => api('/auth/password', { method: 'POST', body: { old, password } }),
 

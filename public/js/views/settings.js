@@ -18,7 +18,6 @@ import { ratesFor } from '../core/rates.js';
 import { formatMoney } from '../core/money.js';
 import { el } from '../ui/html.js';
 import { pushSupported } from '../push.js';
-import { savedSwitch, switchAttrs } from '../ui/switch.js';
 
 export function swatches(selected) {
   return html`<div class="swatches" role="radiogroup" aria-label="Farbe">
@@ -224,7 +223,7 @@ export default {
             ? html`<li>
                 <label class="row">
                   <span class="row-main row-title">Mitteilungen</span>
-                  <input type="checkbox" ${switchAttrs(`mute-${g.id}`, !store.user()?.muted?.includes(g.id))}>
+                  <input type="checkbox" class="switch" data-mute ${store.muted(g.id) ? '' : 'checked'}>
                 </label>
               </li>`
             : ''}
@@ -380,15 +379,13 @@ export default {
       clearTimeout(saveSimplify);
       saveSimplify = setTimeout(() => store.updateGroup(g.id, { simplify: on }), 320);
     });
-    savedSwitch(root, `mute-${g.id}`, {
-      saved: () => !store.user()?.muted?.includes(g.id),
-      // Saving re-renders the page: not before the switch has moved.
-      save: async (on) => {
-        await new Promise((r) => setTimeout(r, 300));
-        await store.setMuted(g.id, !on);
-      },
-      done: (on) => toast(on ? 'Mitteilungen aktiviert' : 'Gruppe stummgeschaltet'),
-      failed: toastError,
+    let saveMute = null;
+    root.querySelector('[data-mute]')?.addEventListener('change', (e) => {
+      const on = e.target.checked;
+      toast(on ? 'Mitteilungen aktiviert' : 'Gruppe stummgeschaltet');
+      // As with simplifying: saved once the switch has moved (saving re-renders the page).
+      clearTimeout(saveMute);
+      saveMute = setTimeout(() => store.setMuted(g.id, !on), 320);
     });
     root.querySelectorAll('[data-color]').forEach((b) => b.addEventListener('click', () => store.updateGroup(g.id, { color: b.dataset.color })));
     root.querySelectorAll('[data-member]').forEach((b) => b.addEventListener('click', () => memberSheet(g, store.member(g, b.dataset.member))));
