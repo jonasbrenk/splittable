@@ -2,7 +2,7 @@
 // page pulls the content down, a spinner fills up and, past the threshold, spins while the store syncs.
 // The fixed bars stay put; only the content below them moves (like iOS lists). Same touch rules as swipe-close.
 import { store } from '../store.js';
-import { toast } from './toast.js';
+import { toast, toastError } from './toast.js';
 
 const TRIGGER = 64; // px the content has moved (after the rubber band) to refresh on release
 const HOLD = 56; // px the content stays down while refreshing
@@ -79,7 +79,7 @@ export function pullToRefresh() {
     await Promise.all([store.sync(), new Promise((r) => setTimeout(r, MIN_SPIN))]);
     busy = false;
     if (location.pathname !== path) return clear(); // navigated meanwhile
-    if (!store.online()) toast('Keine Verbindung', { error: true });
+    if (!store.online()) toastError(null);
     else if (store.unsaved()) toast('Noch nicht gespeichert. Wird automatisch nachgeholt', { error: true });
     settle();
   };

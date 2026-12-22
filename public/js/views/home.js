@@ -2,7 +2,7 @@
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { groupTile, owed, shortName } from '../ui/bits.js';
-import { toast } from '../ui/toast.js';
+import { toast, toastError } from '../ui/toast.js';
 import { formatMoney } from '../core/money.js';
 import { balances, transfers } from '../core/balances.js';
 import { store } from '../store.js';
@@ -99,7 +99,7 @@ function wireInvitations(root) {
         // The place meant for me was taken meanwhile (or the link changed): choose on the invitation page.
         if (err.status) navigate(`/einladung/${inv.token}`);
         else {
-          toast('Keine Verbindung', { error: true });
+          toastError(null);
           e.currentTarget.disabled = false;
         }
       }

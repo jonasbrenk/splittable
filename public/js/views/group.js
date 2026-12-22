@@ -442,7 +442,7 @@ export const groupView = {
       row.classList.add('removing');
       setTimeout(() => {
         store.setDeleted(g.id, id, true);
-        toast('Gelöscht', { action: 'Rückgängig', onAction: () => store.setDeleted(g.id, id, false) });
+        toast('Gelöscht', { icon: 'trash', action: 'Rückgängig', onAction: () => store.setDeleted(g.id, id, false) });
       }, 220);
     });
     return () => {

@@ -293,3 +293,35 @@ test('worker: a removed member loses the group (and payment details) until invit
   await archive('oparch0003', false);
   assert.equal((await b('GET', `/api/groups/${gid}`)).status, 200);
 });
+
+test('worker: only who made the group deletes it; the others leave (settled), the maker cannot be removed', async () => {
+  const a = await worker();
+  const b = await worker(a);
+  await a('POST', '/api/auth/register', { name: 'Jonas', email: 'a@x.de', password: 'tester-passwort' });
+  await b('POST', '/api/auth/register', { name: 'Luis', email: 'b@x.de', password: 'tester-passwort' });
+  const gid = 'grptest0006';
+  await a('POST', '/api/groups', { group: { id: gid, name: 'T', emoji: 'x', color: 'ocean', currency: 'EUR', members: [{ id: 'meme000001', name: 'J' }, { id: 'luis000001', name: 'L' }] }, meId: 'meme000001' });
+  const link = (await a('POST', `/api/groups/${gid}/invite`)).data.path.split('/').pop();
+  const joined = await b('POST', `/api/join/${link}`, { memberId: 'luis000001' });
+  assert.equal(joined.data.group.owner, 'meme000001');
+  const at = new Date().toISOString();
+
+  assert.equal((await b('DELETE', `/api/groups/${gid}`)).status, 403);
+  assert.equal((await a('POST', `/api/groups/${gid}/leave`)).status, 409);
+  const r = await b('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'oparch0101', at, type: 'member.update', memberId: 'meme000001', patch: { archived: true } }] });
+  assert.deepEqual(r.data.rejected.map((x) => x.id ?? x), ['oparch0101']);
+
+  // Not settled: Luis cannot leave yet.
+  await a('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'oppay00101', at, type: 'payment.add', ccy: 'EUR', input: { id: 'papay00101', from: 'meme000001', to: 'luis000001', amount: 500, currency: 'EUR', date: '2026-12-20' } }] });
+  const open = await b('POST', `/api/groups/${gid}/leave`);
+  assert.deepEqual([open.status, open.data.error], [409, 'Erst ausgleichen']);
+  await b('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'oppay00102', at, type: 'payment.add', ccy: 'EUR', input: { id: 'papay00102', from: 'luis000001', to: 'meme000001', amount: 500, currency: 'EUR', date: '2026-12-21' } }] });
+  assert.equal((await b('POST', `/api/groups/${gid}/leave`)).status, 200);
+  assert.deepEqual((await b('GET', '/api/groups')).data.groups, []);
+  const g = (await a('GET', `/api/groups/${gid}`)).data.group;
+  assert.equal(g.members.find((m) => m.id === 'luis000001').archived, true);
+  assert.equal(g.expenses.length, 2); // his entries stay
+
+  assert.equal((await a('DELETE', `/api/groups/${gid}`)).status, 200);
+  assert.equal((await a('GET', `/api/groups/${gid}`)).status, 404);
+});

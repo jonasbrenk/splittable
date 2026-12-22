@@ -400,6 +400,15 @@ export const store = {
   },
 
   /** Deletes the group for all members. Needs a connection, unless it never reached the server. */
+  /** Leaves a group (settled, not made by me): it is gone from this device. Throws ApiError or offline. */
+  async leaveGroup(gid) {
+    await sync(); // my last changes first
+    await api(`/groups/${gid}/leave`, { method: 'POST' });
+    delete server[gid];
+    order = order.filter((id) => id !== gid);
+    outbox = outbox.filter((o) => o.gid !== gid);
+    changed();
+  },
   async deleteGroup(gid) {
     const local = outbox.some((o) => o.gid === gid && o.kind === 'create');
     if (!local) {

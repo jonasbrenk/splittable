@@ -218,8 +218,18 @@ async function api(request, env, ctx, path) {
       return json({ group: g }, { headers });
     }
     if (rest === '' && method === 'DELETE') {
-      if (!(await stub.destroy(uid))) throw new HttpError(404, 'Nicht gefunden');
+      const err = await stub.destroy(uid);
+      if (err === 'forbidden') throw new HttpError(404, 'Nicht gefunden');
+      if (err === 'owner') throw new HttpError(403, 'Nur wer die Gruppe erstellt hat, kann sie löschen');
       await accounts(env).removeGroup(gid);
+      return json({ ok: true }, { headers });
+    }
+    if (rest === '/leave' && method === 'POST') {
+      const err = await stub.leave(uid);
+      if (err === 'forbidden') throw new HttpError(404, 'Nicht gefunden');
+      if (err === 'owner') throw new HttpError(409, 'Du hast die Gruppe erstellt und kannst sie nur löschen');
+      if (err === 'balance') throw new HttpError(409, 'Erst ausgleichen');
+      await accounts(env).dropMembership(uid, gid);
       return json({ ok: true }, { headers });
     }
     if (rest === '/ops' && method === 'POST') {

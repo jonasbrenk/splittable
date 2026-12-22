@@ -3,6 +3,7 @@
 // and hear of every new version at once.
 import { DurableObject } from 'cloudflare:workers';
 import { apply, newGroup, OpError } from '../public/js/core/ops.js';
+import { balances } from '../public/js/core/balances.js';
 import { randomId, randomToken, same } from './crypto.js';
 
 const DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s;
@@ -72,6 +73,11 @@ export class Group extends DurableObject {
     return m && !m.archived ? id : null;
   }
 
+  /** Who made the group (the first account linked): only they may delete it, and nobody can remove them. */
+  #owner() {
+    return this.sql.exec('SELECT member_id FROM links ORDER BY rowid LIMIT 1').toArray()[0]?.member_id ?? null;
+  }
+
   /** Accounts whose members are in the group (true) or removed from it (false). */
   #access(g) {
     const archived = new Map(g.members.map((m) => [m.id, m.archived]));
@@ -106,7 +112,7 @@ export class Group extends DurableObject {
       const { pay, ...rest } = m;
       return rest;
     };
-    return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), me, version };
+    return { ...g, members: g.members.map((m) => ({ ...shown(m), claimed: claimed.has(m.id) })), owner: this.#owner(), me, version };
   }
 
   /** Moves data-URL photos out of the document into the photos table. */
@@ -171,6 +177,7 @@ export class Group extends DurableObject {
           if (op.type === 'member.update' && op.patch && 'name' in op.patch && this.sql.exec('SELECT 1 FROM links WHERE member_id = ?', op.memberId).toArray().length) {
             throw new OpError('claimed');
           }
+          if (op.type === 'member.update' && op.patch?.archived && op.memberId === this.#owner()) throw new OpError('owner');
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
           const isNew = (op.type === 'expense.save' || op.type === 'payment.add') && !d.g.expenses.some((e) => e.id === op.input?.id);
@@ -204,14 +211,31 @@ export class Group extends DurableObject {
     return users.length ? { entry, users } : null;
   }
 
-  /** Deletes the group for everyone. Any member may do it. Returns false if not a member. */
+  /** Deletes the group for everyone: only who made it. 'forbidden' if not a member, 'owner' if someone else. */
   destroy(userId) {
-    if (!this.#memberOf(userId)) return false;
+    const me = this.#memberOf(userId);
+    if (!me) return 'forbidden';
+    if (me !== this.#owner()) return 'owner';
     this.ctx.storage.transactionSync(() => {
       for (const t of ['doc', 'links', 'ops', 'photos', 'invite']) this.sql.exec(`DELETE FROM ${t}`);
     });
     for (const ws of this.ctx.getWebSockets?.() ?? []) ws.close(1000, 'deleted');
-    return true;
+    return null;
+  }
+
+  /**
+   * Leaves the group: their member stays (with their entries), as removed. Only when settled, and not who made it
+   * (they delete it). Returns null, or 'forbidden' | 'owner' | 'balance'.
+   */
+  leave(userId) {
+    const d = this.#load();
+    const me = d && this.#memberOf(userId, d.g);
+    if (!me) return 'forbidden';
+    if (me === this.#owner()) return 'owner';
+    if ((balances(d.g)[me] ?? 0) !== 0) return 'balance';
+    d.g.members.find((m) => m.id === me).archived = true;
+    this.#save(d.g, ++d.version);
+    return null;
   }
 
   photo(userId, id) {

@@ -5,7 +5,7 @@ import { avatar } from '../ui/bits.js';
 import { store } from '../store.js';
 import { promptText } from '../ui/pickers.js';
 import { openSheet } from '../ui/sheet.js';
-import { toast } from '../ui/toast.js';
+import { toast, toastError } from '../ui/toast.js';
 import { confirmDanger } from '../ui/confirm.js';
 import { VERSION } from '../version.js';
 import { checkForUpdates } from '../update.js';
@@ -129,7 +129,7 @@ export default {
     const on = (sel, fn) => root.querySelector(sel)?.addEventListener('click', fn);
     on('[data-rename]', async () => {
       const name = await promptText({ title: 'Name', value: store.user().name });
-      if (name) await store.updateMe({ name }).catch(() => toast('Keine Verbindung', { error: true }));
+      if (name) await store.updateMe({ name }).catch(toastError);
     });
     on('[data-password]', passwordSheet);
     on('[data-pay]', paySheet);
@@ -141,7 +141,7 @@ export default {
         if (push.checked) {
           const r = await enablePush();
           pushOn = r === 'on';
-          if (r === 'denied') toast('Mitteilungen in den Einstellungen erlauben', { error: true });
+          if (r === 'denied') toast('Mitteilungen in den Einstellungen erlauben', { error: true, icon: 'bell' });
           else toast(pushOn ? 'Mitteilungen aktiviert' : 'Aktivieren fehlgeschlagen', { error: !pushOn });
         } else {
           await disablePush();
@@ -161,7 +161,7 @@ export default {
       title.textContent = 'Suche …';
       const r = await checkForUpdates();
       if (r === 'current') toast('App ist aktuell');
-      else if (r === 'offline') toast('Keine Verbindung', { error: true });
+      else if (r === 'offline') toastError(null);
       title.textContent = 'Nach Updates suchen';
       btn.disabled = false;
     });

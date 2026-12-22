@@ -111,7 +111,7 @@ export default {
       if (!(await confirmDanger({ title: `${what} löschen?` }))) return;
       store.setDeleted(g.id, params.eid, true);
       back(`/g/${g.id}`);
-      toast('Gelöscht', { action: 'Rückgängig', onAction: () => store.setDeleted(g.id, params.eid, false) });
+      toast('Gelöscht', { icon: 'trash', action: 'Rückgängig', onAction: () => store.setDeleted(g.id, params.eid, false) });
     });
     root.querySelector('[data-photo-view]')?.addEventListener('click', () => openPhoto(store.expense(g, params.eid).photo));
     root.querySelector('[data-restore]')?.addEventListener('click', () => store.setDeleted(g.id, params.eid, false));

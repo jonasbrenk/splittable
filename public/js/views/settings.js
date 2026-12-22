@@ -8,7 +8,7 @@ import { openSheet } from '../ui/sheet.js';
 import { confirmDanger } from '../ui/confirm.js';
 import { pickEmoji, pickCurrency, promptText } from '../ui/pickers.js';
 import { pickPhoto } from '../ui/photo.js';
-import { toast } from '../ui/toast.js';
+import { toast, toastError } from '../ui/toast.js';
 import { notFound } from './group.js';
 import { navigate } from '../router.js';
 import { shareLink } from '../ui/share.js';
@@ -69,7 +69,8 @@ function addSheet(g, m = null) {
           if (!m) {
             // Added all the same; the invitation can be sent from the person later.
             close();
-            toast(err.status ? `Hinzugefügt. ${err.message}` : 'Hinzugefügt. Einladung nicht verschickt: keine Verbindung', { error: true });
+            if (err.status) toast(`Hinzugefügt. ${err.message}`, { error: true });
+            else toast('Hinzugefügt. Einladung nicht verschickt: keine Verbindung', { error: true, icon: 'wifiOff' });
           } else fail(err.status ? err.message : 'Keine Verbindung');
         }
       });
@@ -77,9 +78,13 @@ function addSheet(g, m = null) {
   });
 }
 
+/** Who made the group may delete it (no owner yet: a group not yet at the server, made here). */
+const isOwner = (g) => !g.owner || g.owner === store.me(g.id);
+
 function memberSheet(g, m) {
   const me = store.me(g.id);
   const bal = balances(g)[m.id] ?? 0;
+  if (m.claimed && !m.archived && m.id !== me && m.id === g.owner) return; // nothing to do here
   return openSheet({
     title: m.name,
     body: html`
@@ -92,9 +97,11 @@ function memberSheet(g, m) {
                 ${m.archived ? '' : html`<li><button class="row" data-act="invite">${icon('userPlus')}<span class="row-main row-title">Per E-Mail einladen</span></button></li>`}`}
         ${m.archived
           ? html`<li><button class="row" data-act="restore">${icon('userPlus')}<span class="row-main row-title">Wiederherstellen</span></button></li>`
-          : html`<li><button class="row danger-text" data-act="archive" ${bal !== 0 || m.id === me ? 'disabled' : ''}>
-              ${icon('trash')}<span class="row-main"><span class="row-title">Entfernen</span>${bal !== 0 ? html`<span class="sub">Erst ausgleichen</span>` : ''}</span>
-            </button></li>`}
+          : m.id === me || m.id === g.owner
+            ? '' // I leave the group myself; who made it cannot be removed
+            : html`<li><button class="row danger-text" data-act="archive" ${bal !== 0 ? 'disabled' : ''}>
+                ${icon('trash')}<span class="row-main"><span class="row-title">Entfernen</span>${bal !== 0 ? html`<span class="sub">Erst ausgleichen</span>` : ''}</span>
+              </button></li>`}
       </ul>`,
     mount(node, close) {
       node.querySelectorAll('[data-act]').forEach((b) =>
@@ -273,7 +280,9 @@ export default {
         </ul>
 
         <ul class="list card">
-          <li><button class="row danger-text" data-delete>${icon('trash')}<span class="row-main row-title">Gruppe löschen</span></button></li>
+          ${isOwner(g)
+            ? html`<li><button class="row danger-text" data-delete>${icon('trash')}<span class="row-main row-title">Gruppe löschen</span></button></li>`
+            : html`<li><button class="row danger-text" data-leave>${icon('leave')}<span class="row-main row-title">Gruppe verlassen</span></button></li>`}
         </ul>
       </div>`;
   },
@@ -310,12 +319,27 @@ export default {
       if (!(await confirmDelete(g))) return;
       try {
         await store.deleteGroup(g.id);
-      } catch {
-        toast('Keine Verbindung', { error: true });
+      } catch (err) {
+        toastError(err);
         return;
       }
       navigate('/', { replace: true, dir: 'back' });
       toast('Gruppe gelöscht');
+    });
+    on('[data-leave]', async () => {
+      if ((balances(g)[store.me(g.id)] ?? 0) !== 0) {
+        toast('Erst ausgleichen', { icon: 'wallet', action: 'Salden', onAction: () => navigate(`/g/${g.id}/salden`) });
+        return;
+      }
+      if (!(await confirmDanger({ title: 'Gruppe verlassen?', ok: 'Verlassen' }))) return;
+      try {
+        await store.leaveGroup(g.id);
+      } catch (err) {
+        toastError(err);
+        return;
+      }
+      navigate('/', { replace: true, dir: 'back' });
+      toast('Gruppe verlassen');
     });
     on('[data-export]', async () => {
       // Same layout as a Splitwise export: opens in any spreadsheet and can be imported here again.
@@ -338,7 +362,7 @@ export default {
       try {
         share(await store.invite(g.id));
       } catch (err) {
-        toast(err.status ? err.message : 'Keine Verbindung', { error: true });
+        toastError(err);
       }
     });
 
@@ -364,9 +388,9 @@ export default {
         try {
           await store.setMuted(g.id, !on);
           toast(on ? 'Mitteilungen aktiviert' : 'Gruppe stummgeschaltet');
-        } catch {
+        } catch (err) {
           sw.checked = !on;
-          toast('Keine Verbindung', { error: true });
+          toastError(err);
         }
       }, 320);
     });

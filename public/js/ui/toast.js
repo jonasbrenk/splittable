@@ -5,12 +5,12 @@ import { icon } from './icons.js';
 
 let current = null;
 
-/** `error`: warning look (e.g. no connection). */
-export function toast(text, { action, onAction, error = false, ms = action ? 4000 : 2200 } = {}) {
+/** `error`: warning look. `icon`: what it is about (deleted: 'trash', offline: 'wifiOff'). */
+export function toast(text, { action, onAction, error = false, icon: symbol = error ? 'alert' : 'check', ms = action ? 4000 : 2200 } = {}) {
   current?.dismiss();
   const node = el(html`
     <div class="toast ${error ? 'error' : ''}" role="status">
-      <span class="toast-icon">${icon(error ? 'wifiOff' : action ? 'trash' : 'check')}</span>
+      <span class="toast-icon">${icon(symbol)}</span>
       <span class="toast-text">${text}</span>
       ${action ? html`<button class="toast-action">${action}</button>` : ''}
     </div>
@@ -42,6 +42,12 @@ export function toast(text, { action, onAction, error = false, ms = action ? 400
   requestAnimationFrame(() => requestAnimationFrame(() => node.classList.add('show')));
   timer = setTimeout(dismiss, ms);
   current = { node, dismiss, born, path };
+}
+
+/** A failed call: the server's reason, else (offline) `offline`. */
+export function toastError(err, offline = 'Keine Verbindung') {
+  if (err?.status) toast(err.message, { error: true });
+  else toast(offline, { error: true, icon: 'wifiOff' });
 }
 
 /** Called after every render: a banner from an earlier page does not follow to the next one. */
