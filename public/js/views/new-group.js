@@ -148,7 +148,7 @@ export default {
       // Names from the file → the new group's members (me first, the others by name).
       const ids = { [im.meName]: g.members[0].id };
       for (const m of g.members.slice(1)) if (!(m.name in ids)) ids[m.name] = m.id;
-      const { entries, skipped } = toEntries(im.rows, ids);
+      const { entries } = toEntries(im.rows, ids);
       const out = [];
       for (const e of entries) {
         // Each in its own currency: the server puts in the rate of its day.
@@ -156,7 +156,7 @@ export default {
         else out.push({ kind: 'payment', input: { from: e.from, to: e.to, amount: e.amount, currency: e.currency, date: e.date } });
       }
       store.importEntries(g.id, out, 'Splitwise');
-      return `${entries.length} Einträge importiert${skipped ? `, ${skipped} ohne Wirkung übersprungen` : ''}`;
+      return `${entries.length} Einträge importiert`;
     }
 
     save.addEventListener('click', async () => {

@@ -15,8 +15,8 @@ export function appHint(link) {
   return html`
     <div class="app-hint" data-link="${link}">
       <div class="app-hint-text">
-        <b>Splittable als App installiert?</b>
-        <span>Links öffnen sich in Safari. Link kopieren und in der App unter ${icon('plus', 'inline')} → Gruppe beitreten einfügen.</span>
+        <b>Splittable schon als App?</b>
+        <span>Link kopieren und in der App unter ${icon('plus', 'inline')} → Gruppe beitreten einfügen.</span>
       </div>
       <button class="btn tonal small" type="button" data-copy-link>${icon('clipboard', 'inline')} Link kopieren</button>
     </div>`;

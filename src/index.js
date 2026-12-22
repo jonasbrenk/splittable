@@ -76,7 +76,7 @@ async function api(request, env, ctx, path) {
     const remember = b.remember !== false;
     const r = await accounts(env).register({ emailHash: await emailHash(env, c.email), password: c.password, name: c.name, ip, remember });
     if (r.error === 'taken') throw new HttpError(409, 'Diese E-Mail ist schon registriert');
-    if (r.error) throw new HttpError(429, 'Zu viele Versuche. Später nochmal.');
+    if (r.error) throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     return json({ user: r.user }, { headers: { 'set-cookie': sessionCookie(r.token, { remember }) } });
   }
   if (path === '/api/auth/login' && method === 'POST') {
@@ -84,7 +84,7 @@ async function api(request, env, ctx, path) {
     const c = credentials(b, false);
     const remember = b.remember !== false;
     const r = await accounts(env).login({ emailHash: await emailHash(env, c.email), password: c.password, ip, remember });
-    if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Später nochmal.');
+    if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'E-Mail oder Passwort falsch');
     return json({ user: r.user }, { headers: { 'set-cookie': sessionCookie(r.token, { remember }) } });
   }
@@ -106,7 +106,7 @@ async function api(request, env, ctx, path) {
     const b = await body(request, 10_000);
     if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) throw new HttpError(400, 'Passwort: mindestens 8 Zeichen');
     const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip });
-    if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Später nochmal.');
+    if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'Altes Passwort falsch');
     return json({ ok: true }, { headers });
   }
@@ -231,7 +231,7 @@ async function api(request, env, ctx, path) {
           fromName: s.user.name, groupName: p.name, emoji: p.emoji ?? null, color: p.color ?? null,
         },
       });
-      if (!ok) throw new HttpError(429, 'Zu viele Einladungen heute. Morgen wieder.');
+      if (!ok) throw new HttpError(429, 'Tageslimit für Einladungen erreicht. Morgen geht es wieder.');
       return json({ ok: true }, { headers });
     }
     const p = rest.match(/^\/photos\/([a-f0-9]{20})$/);

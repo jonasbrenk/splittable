@@ -68,7 +68,7 @@ function addSheet(g, m = null) {
           if (!m) {
             // Added all the same; the invitation can be sent from the person later.
             close();
-            toast(err.status ? err.message : 'Hinzugefügt. Einladung ohne Verbindung nicht möglich', { error: true });
+            toast(err.status ? `Hinzugefügt. ${err.message}` : 'Hinzugefügt. Einladung nicht verschickt: keine Verbindung', { error: true });
           } else fail(err.status ? err.message : 'Keine Verbindung');
         }
       });
@@ -128,7 +128,7 @@ function currencySheet(g, to) {
     title: `Auf ${to} umstellen?`,
     cancel: true,
     body: html`
-      <p class="sheet-text">Jede Ausgabe wird zum Kurs ihres Tages umgerechnet. Ausgeglichenes bleibt ausgeglichen.</p>
+      <p class="sheet-text">Alle Beträge werden in ${to} umgerechnet.</p>
       <div data-preview><div class="spinner"></div></div>`,
     async mount(node, close) {
       const box = node.querySelector('[data-preview]');

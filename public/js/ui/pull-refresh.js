@@ -80,7 +80,7 @@ export function pullToRefresh() {
     busy = false;
     if (location.pathname !== path) return clear(); // navigated meanwhile
     if (!store.online()) toast('Keine Verbindung', { error: true });
-    else if (store.unsaved()) toast('Noch nicht gespeichert. Wird erneut versucht', { error: true });
+    else if (store.unsaved()) toast('Noch nicht gespeichert. Wird automatisch nachgeholt', { error: true });
     settle();
   };
 

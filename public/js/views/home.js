@@ -17,7 +17,7 @@ function addMenu() {
   openSheet({
     title: 'Gruppe hinzufügen',
     body: html`<ul class="list pick">
-      <li><button class="row" data-to="/neu"><span class="av add">${icon('plus')}</span><span class="row-main"><span class="row-title">Neue Gruppe</span><span class="sub">Für eine Reise, die WG, einen Abend</span></span>${icon('chevron', 'row-chevron')}</button></li>
+      <li><button class="row" data-to="/neu"><span class="av add">${icon('plus')}</span><span class="row-main row-title">Neue Gruppe</span>${icon('chevron', 'row-chevron')}</button></li>
       <li><button class="row" data-to="/beitreten"><span class="av add">${icon('link')}</span><span class="row-main"><span class="row-title">Gruppe beitreten</span><span class="sub">Mit einem Einladungslink</span></span>${icon('chevron', 'row-chevron')}</button></li>
     </ul>`,
     mount(node, close) {
