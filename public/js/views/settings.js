@@ -12,6 +12,7 @@ import { toast, toastError } from '../ui/toast.js';
 import { notFound } from './group.js';
 import { navigate } from '../router.js';
 import { shareLink } from '../ui/share.js';
+import { busy } from '../ui/busy.js';
 import { groupCsv } from '../core/csv.js';
 import { rebase, ratesNeeded } from '../core/rebase.js';
 import { ratesFor } from '../core/rates.js';
@@ -357,15 +358,17 @@ export default {
     // Loaded ahead, so a tap opens the share sheet right away (iOS allows it only directly on the tap).
     store.invite(g.id).catch(() => {});
     const share = (url) => shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable:`, url });
-    on('[data-share]', async () => {
-      const ready = store.inviteLink(g.id);
-      if (ready) return share(ready);
-      try {
-        share(await store.invite(g.id));
-      } catch (err) {
-        toastError(err);
-      }
-    });
+    on('[data-share]', (e) =>
+      busy(e.currentTarget, async () => {
+        const ready = store.inviteLink(g.id);
+        if (ready) return share(ready);
+        try {
+          await share(await store.invite(g.id));
+        } catch (err) {
+          toastError(err);
+        }
+      }),
+    );
 
     const name = root.querySelector('[data-name]');
     const saveName = () => name.value.trim() && name.value.trim() !== g.name && store.updateGroup(g.id, { name: name.value.trim() });

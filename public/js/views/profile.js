@@ -11,6 +11,7 @@ import { VERSION } from '../version.js';
 import { checkForUpdates } from '../update.js';
 import { isInstalled, openInstall } from '../ui/install.js';
 import { shareLink } from '../ui/share.js';
+import { busy } from '../ui/busy.js';
 import { formatIban, iban, paypalName } from '../core/pay.js';
 import { disablePush, enablePush, pushEnabled, pushSupported, PushError } from '../push.js';
 import { savedSwitch, switchAttrs } from '../ui/switch.js';
@@ -134,6 +135,19 @@ export default {
     });
     on('[data-password]', passwordSheet);
     on('[data-pay]', paySheet);
+    on('[data-install]', openInstall);
+    on('[data-share-app]', (e) => busy(e.currentTarget, () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin })));
+    on('[data-update]', (e) => {
+      const title = e.currentTarget.querySelector('.row-title');
+      busy(e.currentTarget, async () => {
+        title.textContent = 'Suche …';
+        const r = await checkForUpdates(() => (title.textContent = 'Update wird geladen …'));
+        if (r === 'current') toast('App ist aktuell');
+        else if (r === 'offline') toastError(null);
+        else if (r === 'failed') toast('Update fehlgeschlagen', { error: true });
+        title.textContent = 'Nach Updates suchen';
+      });
+    });
     if (pushSupported()) {
       // This device's state is known only after an async check.
       pushEnabled().then((v) => {

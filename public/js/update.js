@@ -61,12 +61,15 @@ export function registerUpdates() {
   });
 }
 
-/** Manual check from the profile. Resolves 'current' or 'offline'; on a new version the app reloads. */
-export async function checkForUpdates() {
+/**
+ * Manual check from the profile. Resolves 'current', 'offline' (also: no answer within 10 s) or 'failed' (the new
+ * version could not be loaded). A new version: `onLoading()`, then the app reloads once it is loaded.
+ */
+export async function checkForUpdates(onLoading) {
   const reg = await navigator.serviceWorker?.getRegistration();
   if (!reg) return 'current';
   try {
-    await reg.update();
+    await Promise.race([reg.update(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 10_000))]);
   } catch {
     return 'offline';
   }
@@ -74,7 +77,15 @@ export async function checkForUpdates() {
   if (!next) return 'current';
   forced = true;
   pending = true;
+  onLoading?.();
   if (next.state === 'activated') return reload();
-  // Takes over by itself (skipWaiting); controllerchange then reloads.
-  return new Promise(() => {});
+  // Takes over by itself once complete (skipWaiting); controllerchange then reloads. Settles only if it fails.
+  return new Promise((resolve) =>
+    next.addEventListener('statechange', () => {
+      if (next.state !== 'redundant') return;
+      forced = false;
+      pending = false;
+      resolve('failed');
+    }),
+  );
 }

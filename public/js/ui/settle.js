@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { toast } from './toast.js';
 import { shareLink } from './share.js';
+import { busy } from './busy.js';
 import { shortName } from './bits.js';
 import { formatMoney } from '../core/money.js';
 import { formatIban, paypalLink } from '../core/pay.js';
@@ -59,7 +60,7 @@ function settle(g, t) {
           toast('Kopieren nicht möglich', { error: true });
         }
       });
-      on('[data-remind]', () => remind(g, t, other, amount));
+      on('[data-remind]', (e) => busy(e.currentTarget, () => remind(g, t, other, amount)));
       on('[data-paid]', () => {
         next = 'paid';
         close();
@@ -84,5 +85,5 @@ function remind(g, t, other, amount) {
   const own = store.member(g, t.to)?.pay ?? {};
   const text = `Hi ${other}, kurze Erinnerung: ${amount} für „${g.name}“.${!own.paypal && own.iban ? ` IBAN: ${formatIban(own.iban)}` : ''}`;
   const url = own.paypal ? paypalLink(own.paypal, t.amount, g.currency) : `${location.origin}/g/${g.id}`;
-  shareLink({ text, url, copy: `${text} ${url}`, copied: 'Nachricht kopiert' });
+  return shareLink({ text, url, copy: `${text} ${url}`, copied: 'Nachricht kopiert' });
 }
