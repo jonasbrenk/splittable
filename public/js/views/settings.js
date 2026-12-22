@@ -17,6 +17,7 @@ import { rebase, ratesNeeded } from '../core/rebase.js';
 import { ratesFor } from '../core/rates.js';
 import { formatMoney } from '../core/money.js';
 import { el } from '../ui/html.js';
+import { pushSupported } from '../push.js';
 
 export function swatches(selected) {
   return html`<div class="swatches" role="radiogroup" aria-label="Farbe">
@@ -211,6 +212,14 @@ export default {
               <input type="checkbox" class="switch" data-simplify ${g.simplify === false ? '' : 'checked'}>
             </label>
           </li>
+          ${pushSupported() && Notification.permission === 'granted'
+            ? html`<li>
+                <label class="row">
+                  <span class="row-main row-title">Mitteilungen</span>
+                  <input type="checkbox" class="switch" data-push ${store.user()?.muted?.includes(g.id) ? '' : 'checked'}>
+                </label>
+              </li>`
+            : ''}
         </ul>
 
         <h3 class="section-head">Währung</h3>
@@ -345,6 +354,21 @@ export default {
       // Saved once the switch has moved: saving re-renders the page, which would cut its animation short.
       clearTimeout(saveSimplify);
       saveSimplify = setTimeout(() => store.updateGroup(g.id, { simplify: on }), 320);
+    });
+    let savePush = null;
+    root.querySelector('[data-push]')?.addEventListener('change', (e) => {
+      const sw = e.target;
+      const on = sw.checked;
+      clearTimeout(savePush);
+      savePush = setTimeout(async () => {
+        try {
+          await store.setMuted(g.id, !on);
+          toast(on ? 'Mitteilungen aktiviert' : 'Gruppe stummgeschaltet');
+        } catch {
+          sw.checked = !on;
+          toast('Keine Verbindung', { error: true });
+        }
+      }, 320);
     });
     root.querySelectorAll('[data-color]').forEach((b) => b.addEventListener('click', () => store.updateGroup(g.id, { color: b.dataset.color })));
     root.querySelectorAll('[data-member]').forEach((b) => b.addEventListener('click', () => memberSheet(g, store.member(g, b.dataset.member))));

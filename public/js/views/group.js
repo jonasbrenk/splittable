@@ -3,6 +3,7 @@ import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, catTile, owed, owedLabel, memberName, dayLabel, GROUP_COLORS } from '../ui/bits.js';
 import { formatMoney } from '../core/money.js';
+import { settleAttrs, wireSettle } from '../ui/settle.js';
 import { balances, ownEffect, transfers as groupTransfers, live, stats } from '../core/balances.js';
 import { CATEGORIES } from '../core/categories.js';
 import { store } from '../store.js';
@@ -88,11 +89,10 @@ function summary(g, me) {
       <a class="g-summary-more" href="/g/${g.id}/salden">${b !== 0 ? 'Ausgleichen' : 'Salden'} ${icon('chevron', 'inline')}</a>
       ${mine.length
         ? html`<ul class="g-summary-list">
-            ${mine.map((t) =>
-              t.from === me
-                ? html`<li>Du schuldest ${name(t.to)} <b class="neg" data-count="${t.amount}" data-cur="${g.currency}" data-key="g-${g.id}-${t.from}-${t.to}">${formatMoney(t.amount, g.currency)}</b></li>`
-                : html`<li>${name(t.from)} schuldet dir <b class="pos" data-count="${t.amount}" data-cur="${g.currency}" data-key="g-${g.id}-${t.from}-${t.to}">${formatMoney(t.amount, g.currency)}</b></li>`,
-            )}
+            ${mine.map((t) => {
+              const amount = html`<b class="${t.from === me ? 'neg' : 'pos'}" data-count="${t.amount}" data-cur="${g.currency}" data-key="g-${g.id}-${t.from}-${t.to}">${formatMoney(t.amount, g.currency)}</b>`;
+              return html`<li><button class="g-summary-line" ${settleAttrs(t)}>${t.from === me ? html`Du schuldest ${name(t.to)} ${amount}` : html`${name(t.from)} schuldet dir ${amount}`}${icon('chevron', 'inline')}</button></li>`;
+            })}
           </ul>`
         : ''}
     </div>`;
@@ -171,17 +171,20 @@ function balancesContent(g, me) {
         <h3 class="section-head">Ausgleichen</h3>
         <ul class="list card">
           ${transfers.map(
-            (t) => html`
-              <li>
-                <a class="row transfer ${t.from === me || t.to === me ? 'mine' : ''}" href="/g/${g.id}/zahlung?von=${t.from}&an=${t.to}&betrag=${t.amount}">
-                  <span class="av-stack">${avatar(store.member(g, t.from), 'sm')}${avatar(store.member(g, t.to), 'sm')}</span>
-                  <span class="row-main">
-                    <span class="row-title">${name(t.from)} ${icon('arrow', 'inline muted')} ${name(t.to)}</span>
-                  </span>
-                  <span class="row-end strong">${formatMoney(t.amount, g.currency)}</span>
-                  ${icon('chevron', 'row-chevron')}
-                </a>
-              </li>`,
+            (t) => {
+              // Mine: pay or remind (sheet); between others: record it.
+              const mine = t.from === me || t.to === me;
+              const inner = html`
+                <span class="av-stack">${avatar(store.member(g, t.from), 'sm')}${avatar(store.member(g, t.to), 'sm')}</span>
+                <span class="row-main">
+                  <span class="row-title">${name(t.from)} ${icon('arrow', 'inline muted')} ${name(t.to)}</span>
+                </span>
+                <span class="row-end strong">${formatMoney(t.amount, g.currency)}</span>
+                ${icon('chevron', 'row-chevron')}`;
+              return html`<li>${mine
+                ? html`<button class="row transfer mine" ${settleAttrs(t)}>${inner}</button>`
+                : html`<a class="row transfer" href="/g/${g.id}/zahlung?von=${t.from}&an=${t.to}&betrag=${t.amount}">${inner}</a>`}</li>`;
+            },
           )}
         </ul>`
       : html`<div class="empty small">${illustration('settled')}<p>Alles ausgeglichen</p></div>`}
@@ -317,13 +320,12 @@ export const groupView = {
     const g = store.group(params.id);
     if (!g) return;
     countUp(root);
+    wireSettle(root, g.id);
 
-    // Briefly highlight a just-saved row.
+    // Briefly highlight a just-saved row, and what others just added.
     const flash = sessionStorage.getItem('sf-flash');
-    if (flash) {
-      sessionStorage.removeItem('sf-flash');
-      root.querySelector(`.swipe[data-id="${flash}"]`)?.classList.add('flash');
-    }
+    sessionStorage.removeItem('sf-flash');
+    for (const id of [flash, ...store.takeFresh(g.id)]) if (id) root.querySelector(`.swipe[data-id="${id}"]`)?.classList.add('flash');
 
     // Everything scrolls normally under the bar; the bar's background is the top of the header image.
     const bar = root.querySelector('.g-bar');
@@ -469,6 +471,9 @@ export const balancesView = {
         </header>
         ${balancesContent(g, store.me(g.id))}
       </div>`;
+  },
+  mount(root, { params }) {
+    wireSettle(root, params.id);
   },
 };
 

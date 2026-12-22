@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { applyAll, newGroup } from './core/ops.js';
 import { uid } from './core/expense.js';
 import { latestRate, bookedRate } from './core/rates.js';
+import { live } from './live.js';
 
 const subs = new Set();
 let user = null;
@@ -15,6 +16,7 @@ let outbox = []; // { id, gid, kind: 'create' | 'op', ... }
 let order = []; // group ids, newest first
 let invitations = []; // invitations by e-mail to groups I am not in yet (from the server, not kept on the device)
 const views = new Map(); // gid → group with pending ops applied
+const fresh = new Map(); // gid → ids of entries others just added (highlighted once)
 let syncing = null;
 let saving = Promise.resolve();
 let online = navigator.onLine;
@@ -24,7 +26,13 @@ const now = () => new Date().toISOString();
 function changed() {
   views.clear();
   saving = (remember ? db.set('state', { user, server, outbox, order }) : db.clear()).catch(() => {});
+  watch();
   subs.forEach((fn) => fn());
+}
+
+/** Live connections for the groups the server has. */
+function watch() {
+  live.watch(user ? order.filter((id) => server[id] && !outbox.some((o) => o.gid === id && o.kind === 'create')) : []);
 }
 
 function view(gid) {
@@ -149,6 +157,7 @@ async function flush() {
     }
     try {
       const r = await api(`/groups/${first.gid}/ops`, { method: 'POST', body: { ops: batch.map((o) => o.op) } });
+      if (server[first.gid]) noteFresh(server[first.gid], r.group);
       server[first.gid] = r.group;
     } catch (err) {
       if (failed(err, first.gid)) continue;
@@ -165,7 +174,9 @@ async function pull() {
   let dirty = false;
   for (const { id, version } of groups) {
     if (server[id]?.version === version || outbox.some((o) => o.gid === id)) continue;
+    const before = server[id];
     server[id] = (await api(`/groups/${id}`)).group;
+    if (before) noteFresh(before, server[id]);
     if (!order.includes(id)) order.unshift(id);
     dirty = true;
   }
@@ -178,6 +189,13 @@ async function pull() {
     }
   }
   if (dirty) changed();
+}
+
+/** Entries someone else added since `before` (shown highlighted once). */
+function noteFresh(before, after) {
+  const known = new Set(before.expenses.map((e) => e.id));
+  const ids = after.expenses.filter((e) => !known.has(e.id) && !e.deleted && e.createdBy !== after.me).map((e) => e.id);
+  if (ids.length) fresh.set(after.id, [...(fresh.get(after.id) ?? []), ...ids]);
 }
 
 /** Fetched with every sync; a change re-renders (badge, cards on the group list). */
@@ -196,6 +214,7 @@ async function pullInvitations() {
 async function signedOut() {
   user = null;
   invitations = [];
+  fresh.clear();
   server = {};
   outbox = [];
   order = [];
@@ -244,7 +263,15 @@ export const store = {
     addEventListener('online', () => sync());
     addEventListener('offline', () => setOnline(false));
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
-    setInterval(() => document.visibilityState === 'visible' && sync(), 20_000);
+    // Changes by others arrive live (a new version → sync). Without a connection, every 20 s; with it, every 2 min
+    // to be safe.
+    live.start((gid, version) => server[gid]?.version !== version && sync());
+    let tick = 0;
+    setInterval(() => {
+      tick++;
+      if (document.visibilityState === 'visible' && (!live.connected() || tick % 6 === 0)) sync();
+    }, 20_000);
+    watch();
     sync();
   },
 
@@ -256,6 +283,12 @@ export const store = {
   /** The server refused something for now (an error on its side); it is sent again with every sync. */
   unsaved: () => unsaved,
   pending: () => outbox.length,
+  /** Entries others just added to the group, once (then forgotten). */
+  takeFresh(gid) {
+    const ids = fresh.get(gid) ?? [];
+    fresh.delete(gid);
+    return ids;
+  },
   /** Ids of entries with changes not yet at the server ("vorgemerkt"; their rate is set there). */
   pendingIds(gid) {
     const ids = new Set();
@@ -285,10 +318,16 @@ export const store = {
   /** The e-mail used to sign in on this device (the server keeps only a hash): lets the password manager match the
    * saved login when changing the password. */
   loginEmail: () => localStorage.getItem(LOGIN_KEY) || '',
-  async rename(name) {
-    user = (await api('/me', { method: 'PATCH', body: { name } })).user;
+  /** Name and payment details ({ name?, paypal?, iban? }); every group shows them right away (server side). */
+  async updateMe(patch) {
+    user = (await api('/me', { method: 'PATCH', body: patch })).user;
     changed();
-    sync(); // the name in every group follows (server side)
+    sync();
+  },
+  /** Push messages about this group on or off (all my devices). */
+  async setMuted(gid, muted) {
+    user = (await api(`/groups/${gid}/push`, { method: 'PUT', body: { muted } })).user;
+    changed();
   },
   changePassword: (old, password) => api('/auth/password', { method: 'POST', body: { old, password } }),
 

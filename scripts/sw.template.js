@@ -84,3 +84,30 @@ self.addEventListener('fetch', (event) => {
     (async () => (await (await caches.open(CACHE)).match(path)) ?? fetch(req))(),
   );
 });
+
+// Push (src/notify.js): every message is shown (iOS requires it). Tapping opens the group in the app.
+self.addEventListener('push', (event) => {
+  let m = {};
+  try {
+    m = event.data?.json() ?? {};
+  } catch {
+    /* not ours */
+  }
+  event.waitUntil(
+    self.registration.showNotification(m.title || 'Splittable', { body: m.body ?? '', tag: m.tag, icon: '/icons/icon-192.png', data: { url: m.url ?? '/' } }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const path = String(event.notification.data?.url ?? '/');
+  const url = new URL(path.startsWith('/') ? path : '/', location.origin).href;
+  event.waitUntil(
+    (async () => {
+      const [win] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (!win) return self.clients.openWindow(url);
+      win.postMessage({ type: 'open', path: new URL(url).pathname }); // routed in the app (push.js), no reload
+      return win.focus();
+    })(),
+  );
+});

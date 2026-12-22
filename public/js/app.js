@@ -2,6 +2,7 @@
 import { route, start, refresh, back, guard, navigate, onRender } from './router.js';
 import { store } from './store.js';
 import { registerUpdates } from './update.js';
+import { claimPush, startPush } from './push.js';
 import welcome from './views/welcome.js';
 import profile from './views/profile.js';
 import join from './views/join.js';
@@ -76,10 +77,17 @@ installBanner();
 
 registerUpdates();
 await store.init();
+startPush();
+let account = store.user()?.id;
+if (account) claimPush();
 store.subscribe(() => {
   if (!store.user() && !location.pathname.startsWith('/willkommen')) navigate('/willkommen', { replace: true, dir: 'down' });
   else refresh();
   badge();
+  if (store.user()?.id !== account) {
+    account = store.user()?.id;
+    if (account) claimPush(); // signed in (maybe as someone else on this device)
+  }
 });
 start();
 

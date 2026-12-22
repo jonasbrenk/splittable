@@ -11,6 +11,50 @@ import { VERSION } from '../version.js';
 import { checkForUpdates } from '../update.js';
 import { isInstalled, openInstall } from '../ui/install.js';
 import { shareLink } from '../ui/share.js';
+import { formatIban, iban, paypalName } from '../core/pay.js';
+import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
+
+let pushOn = false; // this device, as last checked (the check is async; kept across live re-renders)
+
+/** PayPal.me name and IBAN: shown to the members of my groups when they owe me (ui/settle.js). */
+function paySheet() {
+  const u = store.user();
+  return openSheet({
+    title: 'Zahlungsdaten',
+    cancel: true,
+    focus: 'input',
+    body: html`<form class="prompt stack">
+      <input class="field" name="paypal" placeholder="PayPal.me-Name" value="${u.paypal ?? ''}" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input class="field" name="iban" placeholder="IBAN" value="${u.iban ? formatIban(u.iban) : ''}" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <p class="sheet-text">Sichtbar für deine Gruppen.</p>
+      <p class="form-error" hidden></p>
+      <button class="btn primary block" type="submit">Speichern</button>
+    </form>`,
+    mount(node, close) {
+      const form = node.querySelector('form');
+      const error = node.querySelector('.form-error');
+      const fail = (text) => {
+        error.textContent = text;
+        error.hidden = false;
+      };
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = new FormData(form);
+        const paypal = paypalName(f.get('paypal'));
+        const account = iban(f.get('iban'));
+        if (paypal === false) return fail('PayPal.me-Name prüfen');
+        if (account === false) return fail('IBAN prüfen');
+        try {
+          await store.updateMe({ paypal, iban: account });
+          close();
+          toast('Gespeichert');
+        } catch (err) {
+          fail(err.status ? err.message : 'Keine Verbindung');
+        }
+      });
+    },
+  });
+}
 
 function passwordSheet() {
   return openSheet({
@@ -61,7 +105,15 @@ export default {
         <ul class="list card">
           <li><button class="row" data-rename>${icon('pencil')}<span class="row-main row-title">Name ändern</span>${icon('chevron', 'row-chevron')}</button></li>
           <li><button class="row" data-password>${icon('lock')}<span class="row-main row-title">Passwort ändern</span>${icon('chevron', 'row-chevron')}</button></li>
+          <li><button class="row" data-pay>${icon('wallet')}<span class="row-main row-title">Zahlungsdaten</span>${icon('chevron', 'row-chevron')}</button></li>
         </ul>
+        ${pushSupported()
+          ? html`<ul class="list card">
+              <li>
+                <label class="row">${icon('bell')}<span class="row-main row-title">Mitteilungen</span><input type="checkbox" class="switch" data-push ${pushOn ? 'checked' : ''}></label>
+              </li>
+            </ul>`
+          : ''}
         <ul class="list card">
           <li><button class="row accent-text" data-logout><span class="row-main row-title">Abmelden</span></button></li>
         </ul>
@@ -77,9 +129,29 @@ export default {
     const on = (sel, fn) => root.querySelector(sel)?.addEventListener('click', fn);
     on('[data-rename]', async () => {
       const name = await promptText({ title: 'Name', value: store.user().name });
-      if (name) await store.rename(name).catch(() => toast('Keine Verbindung', { error: true }));
+      if (name) await store.updateMe({ name }).catch(() => toast('Keine Verbindung', { error: true }));
     });
     on('[data-password]', passwordSheet);
+    on('[data-pay]', paySheet);
+    const push = root.querySelector('[data-push]');
+    if (push) {
+      pushEnabled().then((v) => (push.checked = pushOn = v), () => {});
+      push.addEventListener('change', async () => {
+        push.disabled = true;
+        if (push.checked) {
+          const r = await enablePush();
+          pushOn = r === 'on';
+          if (r === 'denied') toast('Mitteilungen in den Einstellungen erlauben', { error: true });
+          else toast(pushOn ? 'Mitteilungen aktiviert' : 'Aktivieren fehlgeschlagen', { error: !pushOn });
+        } else {
+          await disablePush();
+          pushOn = false;
+          toast('Mitteilungen deaktiviert');
+        }
+        push.checked = pushOn;
+        push.disabled = false;
+      });
+    }
     on('[data-install]', openInstall);
     on('[data-share-app]', () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin }));
     on('[data-update]', async (e) => {
@@ -113,6 +185,8 @@ export default {
       if (!ok) return;
       btn.disabled = true;
       title.textContent = 'Wird abgemeldet …';
+      await disablePush(); // the next account on this device must not get them
+      pushOn = false;
       await store.logout(); // shows the welcome page (app.js)
       toast('Abgemeldet');
     });

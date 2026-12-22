@@ -2,6 +2,7 @@
 // Password hashing runs here because Durable Objects have enough CPU time for it.
 import { DurableObject } from 'cloudflare:workers';
 import { hashPassword, randomId, randomToken, same, sha256 } from './crypto.js';
+import { vapidKeys } from './push.js';
 
 const DAY = 86_400_000;
 const SESSION_DAYS = 365;
@@ -25,10 +26,17 @@ export class Accounts extends DurableObject {
       CREATE TABLE IF NOT EXISTS invitations (id TEXT PRIMARY KEY, email_hash TEXT NOT NULL, group_id TEXT NOT NULL,
         token TEXT NOT NULL, member_id TEXT, member_name TEXT, from_name TEXT NOT NULL, group_name TEXT NOT NULL,
         emoji TEXT, color TEXT, created INTEGER NOT NULL, UNIQUE (email_hash, group_id));
+      -- Push: one subscription per device (endpoint), groups a user has muted, and our VAPID key pair.
+      CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs(user_id);
+      CREATE TABLE IF NOT EXISTS push_mute (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
-    if (!this.sql.exec('PRAGMA table_info(sessions)').toArray().some((c) => c.name === 'remember')) {
-      this.sql.exec('ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 1');
-    }
+    const has = (table, col) => this.sql.exec(`PRAGMA table_info(${table})`).toArray().some((c) => c.name === col);
+    if (!has('sessions', 'remember')) this.sql.exec('ALTER TABLE sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 1');
+    // How to pay someone back (shown to the members of their groups).
+    if (!has('users', 'paypal')) this.sql.exec('ALTER TABLE users ADD COLUMN paypal TEXT');
+    if (!has('users', 'iban')) this.sql.exec('ALTER TABLE users ADD COLUMN iban TEXT');
   }
 
   /** Counts an attempt; false when over the limit. */
@@ -56,8 +64,10 @@ export class Accounts extends DurableObject {
   }
 
   #user(id) {
-    const u = this.sql.exec('SELECT id, name FROM users WHERE id = ?', id).toArray()[0];
-    return u ? { id: u.id, name: u.name } : null;
+    const u = this.sql.exec('SELECT id, name, paypal, iban FROM users WHERE id = ?', id).toArray()[0];
+    if (!u) return null;
+    const muted = this.sql.exec('SELECT group_id FROM push_mute WHERE user_id = ?', id).toArray().map((r) => r.group_id);
+    return { id: u.id, name: u.name, paypal: u.paypal ?? null, iban: u.iban ?? null, muted };
   }
 
   async register({ emailHash, password, name, ip, remember }) {
@@ -65,7 +75,7 @@ export class Accounts extends DurableObject {
     if (this.sql.exec('SELECT 1 FROM users WHERE email_hash = ?', emailHash).toArray().length) return { error: 'taken' };
     const pw = await hashPassword(password);
     const id = randomId();
-    this.sql.exec('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)', id, emailHash, pw.hash, pw.salt, pw.iterations, name, Date.now());
+    this.sql.exec('INSERT INTO users (id, email_hash, pw_hash, pw_salt, pw_iter, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)', id, emailHash, pw.hash, pw.salt, pw.iterations, name, Date.now());
     return { user: this.#user(id), token: await this.#session(id, remember) };
   }
 
@@ -102,8 +112,11 @@ export class Accounts extends DurableObject {
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
   }
 
-  rename(userId, name) {
-    this.sql.exec('UPDATE users SET name = ? WHERE id = ?', name, userId);
+  /** Name and payment details (`null`: none); only the fields given change. */
+  update(userId, { name, paypal, iban }) {
+    if (name !== undefined) this.sql.exec('UPDATE users SET name = ? WHERE id = ?', name, userId);
+    if (paypal !== undefined) this.sql.exec('UPDATE users SET paypal = ? WHERE id = ?', paypal, userId);
+    if (iban !== undefined) this.sql.exec('UPDATE users SET iban = ? WHERE id = ?', iban, userId);
     return this.#user(userId);
   }
 
@@ -125,15 +138,15 @@ export class Accounts extends DurableObject {
 
   /**
    * Records an invitation. Always "ok" for the caller, so nobody can find out which addresses have an account;
-   * false only when over the rate limit.
+   * false only when over the rate limit. Otherwise { notify }: the invited account to tell right away, if any.
    */
   invite({ fromId, emailHash, inv }) {
     if (!this.#allow('invite', [fromId])) return false;
     const target = this.sql.exec('SELECT id FROM users WHERE email_hash = ?', emailHash).toArray()[0];
-    if (target?.id === fromId) return true; // oneself
-    if (target && this.sql.exec('SELECT 1 FROM memberships WHERE user_id = ? AND group_id = ?', target.id, inv.groupId).toArray().length) return true;
+    if (target?.id === fromId) return { notify: null }; // oneself
+    if (target && this.sql.exec('SELECT 1 FROM memberships WHERE user_id = ? AND group_id = ?', target.id, inv.groupId).toArray().length) return { notify: null };
     const pending = this.sql.exec('SELECT COUNT(*) AS n FROM invitations WHERE email_hash = ?', emailHash).one().n;
-    if (pending >= MAX_PENDING) return true;
+    if (pending >= MAX_PENDING) return { notify: null };
     this.sql.exec(
       `INSERT INTO invitations (id, email_hash, group_id, token, member_id, member_name, from_name, group_name, emoji, color, created)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -142,7 +155,7 @@ export class Accounts extends DurableObject {
          emoji = excluded.emoji, color = excluded.color, created = excluded.created`,
       randomId(), emailHash, inv.groupId, inv.token, inv.memberId, inv.memberName, inv.fromName, inv.groupName, inv.emoji, inv.color, Date.now(),
     );
-    return true;
+    return { notify: target?.id ?? null };
   }
 
   /** Open invitations for the user's address, newest first; ones for groups they are already in are dropped. */
@@ -173,6 +186,48 @@ export class Accounts extends DurableObject {
   removeGroup(groupId) {
     this.sql.exec('DELETE FROM memberships WHERE group_id = ?', groupId);
     this.sql.exec('DELETE FROM invitations WHERE group_id = ?', groupId);
+    this.sql.exec('DELETE FROM push_mute WHERE group_id = ?', groupId);
+  }
+
+  // ---- push ----
+
+  /** Our VAPID key pair, made on first use. */
+  async vapid() {
+    const row = this.sql.exec("SELECT v FROM kv WHERE k = 'vapid'").toArray()[0];
+    if (row) return JSON.parse(row.v);
+    const keys = await vapidKeys();
+    this.sql.exec("INSERT OR IGNORE INTO kv VALUES ('vapid', ?)", JSON.stringify(keys));
+    return JSON.parse(this.sql.exec("SELECT v FROM kv WHERE k = 'vapid'").one().v);
+  }
+
+  /** A device's subscription now belongs to this user (also when someone else used the device before). */
+  subscribe(userId, { endpoint, p256dh, auth }) {
+    this.sql.exec('INSERT OR REPLACE INTO push_subs VALUES (?, ?, ?, ?, ?)', endpoint, userId, p256dh, auth, Date.now());
+  }
+
+  unsubscribe(userId, endpoint) {
+    this.sql.exec('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?', endpoint, userId);
+  }
+
+  /** Subscriptions to notify about a group: of the given users, without those who muted it. */
+  pushTargets(userIds, groupId) {
+    const out = [];
+    for (const id of new Set(userIds)) {
+      if (groupId && this.sql.exec('SELECT 1 FROM push_mute WHERE user_id = ? AND group_id = ?', id, groupId).toArray().length) continue;
+      out.push(...this.sql.exec('SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id = ?', id).toArray());
+    }
+    return out;
+  }
+
+  /** Ended subscriptions (the push service said so). */
+  dropSubs(endpoints) {
+    for (const e of endpoints) this.sql.exec('DELETE FROM push_subs WHERE endpoint = ?', e);
+  }
+
+  mute(userId, groupId, muted) {
+    if (muted) this.sql.exec('INSERT OR IGNORE INTO push_mute VALUES (?, ?)', userId, groupId);
+    else this.sql.exec('DELETE FROM push_mute WHERE user_id = ? AND group_id = ?', userId, groupId);
+    return this.#user(userId);
   }
 
   groups(userId) {

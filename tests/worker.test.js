@@ -48,23 +48,32 @@ function storage() {
   };
 }
 
-async function worker() {
+/** A signed-out client of a fresh Worker, or (with `other`) a second client of the same one. `call.settled()` waits
+ * for the work done after a response (ctx.waitUntil, e.g. push). */
+async function worker(other = null) {
   const { default: w, Accounts, Group } = await import('../src/index.js');
-  const env = { EMAIL_KEY: 'test' };
-  const ns = (Cls) => {
-    const all = new Map();
-    return { idFromName: (n) => n, get: (id) => all.get(id) ?? all.set(id, new Cls({ storage: storage() }, env)).get(id) };
-  };
-  env.ACCOUNTS = ns(Accounts);
-  env.GROUPS = ns(Group);
+  let env = other?.env;
+  if (!env) {
+    env = { EMAIL_KEY: 'test' };
+    const ns = (Cls) => {
+      const all = new Map();
+      return { idFromName: (n) => n, get: (id) => all.get(id) ?? all.set(id, new Cls({ storage: storage() }, env)).get(id) };
+    };
+    env.ACCOUNTS = ns(Accounts);
+    env.GROUPS = ns(Group);
+  }
+  const later = [];
   let cookie = '';
-  return async (method, path, body) => {
+  const call = async (method, path, body) => {
     const headers = { origin: 'https://app.test', host: 'app.test', ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) };
-    const res = await w.fetch(new Request(`https://app.test${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil() {} });
+    const res = await w.fetch(new Request(`https://app.test${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil: (p) => later.push(p) });
     const set = res.headers.get('set-cookie');
     if (set) cookie = set.split(';')[0];
     return { status: res.status, data: await res.json().catch(() => null) };
   };
+  call.env = env;
+  call.settled = () => Promise.all(later.splice(0));
+  return call;
 }
 
 test('worker: register, create a group, save an entry, invite link, account name in the group', async () => {
@@ -139,5 +148,112 @@ test('worker: entry of today before its table is out, currency changes back and 
     assert.equal(balances(await change(4, 'PEN', 'EUR')), inEur);
   } finally {
     Object.assign(globalThis, saved);
+  }
+});
+
+test('worker: payment details reach the group; push to the members concerned, not when muted, ended ones dropped', async () => {
+  const { b64url, unb64url } = await import('../src/push.js');
+  const a = await worker();
+  const b = await worker(a);
+  await a('POST', '/api/auth/register', { name: 'Jonas', email: 'a@x.de', password: 'tester-passwort' });
+  await b('POST', '/api/auth/register', { name: 'Luis', email: 'b@x.de', password: 'tester-passwort' });
+  const gid = 'grptest0003';
+  const members = [{ id: 'meme000001', name: 'J' }, { id: 'luis000001', name: 'L' }, { id: 'chav000001', name: 'C' }];
+  await a('POST', '/api/groups', { group: { id: gid, name: 'Trip', emoji: 'x', color: 'ocean', currency: 'EUR', members }, meId: 'meme000001' });
+  const link = (await a('POST', `/api/groups/${gid}/invite`)).data.path.split('/').pop();
+  assert.equal((await b('POST', `/api/join/${link}`, { memberId: 'luis000001' })).status, 200);
+
+  // Payment details: checked, normalised, shown on the member in the group.
+  assert.equal((await b('PATCH', '/api/me', { iban: 'DE89 3704 0044 0532 0130 01' })).status, 400);
+  const me = await b('PATCH', '/api/me', { paypal: 'https://paypal.me/LuisW/', iban: 'de89 3704 0044 0532 0130 00' });
+  assert.deepEqual([me.data.user.paypal, me.data.user.iban, me.data.user.name], ['LuisW', 'DE89370400440532013000', 'Luis']);
+  let g = (await a('GET', `/api/groups/${gid}`)).data.group;
+  assert.deepEqual(g.members.find((m) => m.id === 'luis000001').pay, { paypal: 'LuisW', iban: 'DE89370400440532013000' });
+  await b('PATCH', '/api/me', { paypal: '' });
+  g = (await a('GET', `/api/groups/${gid}`)).data.group;
+  assert.deepEqual(g.members.find((m) => m.id === 'luis000001').pay, { iban: 'DE89370400440532013000' });
+
+  // Live: only as a WebSocket, only for members.
+  assert.equal((await a('GET', `/api/groups/${gid}/live`)).status, 426);
+  const c = await worker(a);
+  await c('POST', '/api/auth/register', { name: 'Chavez', email: 'c@x.de', password: 'tester-passwort' });
+  assert.equal((await c('GET', `/api/groups/${gid}/push`)).status, 404);
+  assert.equal((await c('PUT', `/api/groups/${gid}/push`, { muted: true })).status, 404);
+
+  // Jonas allows push on a device.
+  const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const uaPublic = new Uint8Array(await crypto.subtle.exportKey('raw', ua.publicKey));
+  const authSecret = crypto.getRandomValues(new Uint8Array(16));
+  const key = (await a('GET', '/api/push/key')).data.key;
+  assert.equal(unb64url(key).length, 65);
+  const endpoint = 'https://web.push.apple.com/device-a';
+  assert.equal((await a('POST', '/api/push', { endpoint: 'https://evil.test/x', keys: { p256dh: b64url(uaPublic), auth: b64url(authSecret) } })).status, 400);
+  assert.equal((await a('POST', '/api/push', { endpoint, keys: { p256dh: b64url(uaPublic), auth: b64url(authSecret) } })).status, 200);
+
+  const sent = [];
+  let reply = 201;
+  const saved = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), init });
+    return new Response(null, { status: reply });
+  };
+  // As the device would: decrypt with its own key (RFC 8291, receiving side).
+  const open = async (bytes) => {
+    const salt = bytes.slice(0, 16);
+    const asPublic = bytes.slice(21, 21 + bytes[20]);
+    const as = await crypto.subtle.importKey('raw', asPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const secret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: as }, ua.privateKey, 256));
+    const hk = async (s, ikm, info, n) => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: s, info }, await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), n * 8));
+    const te = new TextEncoder();
+    const ikm = await hk(authSecret, secret, new Uint8Array([...te.encode('WebPush: info\0'), ...uaPublic, ...asPublic]), 32);
+    const cek = await crypto.subtle.importKey('raw', await hk(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['decrypt']);
+    const nonce = await hk(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce }, cek, bytes.slice(21 + bytes[20])));
+    return JSON.parse(new TextDecoder().decode(plain.slice(0, plain.lastIndexOf(2))));
+  };
+  const at = new Date().toISOString();
+  let n = 0;
+  const expense = (values) => ({ id: `opx${String(++n).padStart(7, '0')}`, at, type: 'expense.save', ccy: 'EUR', input: { id: `exx${String(n).padStart(7, '0')}`, title: 'Abendessen', category: 'food', amount: 4800, currency: 'EUR', rate: 1, date: '2026-12-20', paidBy: 'luis000001', split: { mode: 'equal', values } } });
+  try {
+    // Luis adds an expense that concerns Jonas: one push, readable only by the device.
+    await b('POST', `/api/groups/${gid}/ops`, { ops: [expense({ meme000001: 1, luis000001: 1 })] });
+    await b.settled();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, endpoint);
+    assert.match(sent[0].init.headers.authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);
+    assert.equal(sent[0].init.headers['content-encoding'], 'aes128gcm');
+    assert.deepEqual(await open(sent[0].init.body), { title: 'Trip', body: 'Luis hat „Abendessen“ hinzugefügt · 48,00\u00a0€', url: `/g/${gid}`, tag: 'e-exx0000001' });
+    // Not concerning Jonas: nothing.
+    await b('POST', `/api/groups/${gid}/ops`, { ops: [expense({ luis000001: 1, chav000001: 1 })] });
+    await b.settled();
+    assert.equal(sent.length, 1);
+    // A payment to Jonas, entered by Luis.
+    await b('POST', `/api/groups/${gid}/ops`, { ops: [{ id: 'oppay00001', at, type: 'payment.add', ccy: 'EUR', input: { id: 'papay00001', from: 'luis000001', to: 'meme000001', amount: 2000, currency: 'EUR', date: '2026-12-21' } }] });
+    await b.settled();
+    assert.equal((await open(sent[1].init.body)).body, 'Luis hat dir 20,00\u00a0€ gezahlt');
+    // Muted: nothing; unmuted again: the push service says the subscription ended, so it is dropped.
+    assert.deepEqual((await a('PUT', `/api/groups/${gid}/push`, { muted: true })).data.user.muted, [gid]);
+    await b('POST', `/api/groups/${gid}/ops`, { ops: [expense({ meme000001: 1, luis000001: 1 })] });
+    await b.settled();
+    assert.equal(sent.length, 2);
+    await a('PUT', `/api/groups/${gid}/push`, { muted: false });
+    reply = 410;
+    await b('POST', `/api/groups/${gid}/ops`, { ops: [expense({ meme000001: 1, luis000001: 1 })] });
+    await b.settled();
+    assert.equal(sent.length, 3);
+    reply = 201;
+    await b('POST', `/api/groups/${gid}/ops`, { ops: [expense({ meme000001: 1, luis000001: 1 })] });
+    await b.settled();
+    assert.equal(sent.length, 3);
+    // Invited by e-mail with an account: told right away.
+    await b('POST', '/api/push', { endpoint: 'https://web.push.apple.com/device-b', keys: { p256dh: b64url(uaPublic), auth: b64url(authSecret) } });
+    const gid2 = 'grptest0004';
+    await a('POST', '/api/groups', { group: { id: gid2, name: 'WG', emoji: 'x', color: 'ocean', currency: 'EUR', members: [{ id: 'meme000002', name: 'J' }] }, meId: 'meme000002' });
+    await a('POST', `/api/groups/${gid2}/invite-email`, { email: 'b@x.de' });
+    await a.settled();
+    assert.equal(sent.at(-1).url, 'https://web.push.apple.com/device-b');
+    assert.deepEqual(await open(sent.at(-1).init.body), { title: 'WG', body: 'Jonas lädt dich in die Gruppe ein', url: '/', tag: `i-${gid2}` });
+  } finally {
+    globalThis.fetch = saved;
   }
 });

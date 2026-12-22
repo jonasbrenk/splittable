@@ -1,5 +1,6 @@
 // One Durable Object per group: the group document, who (which account) is which member,
-// applied op ids (so retries are harmless), photos, and the secret invite link.
+// applied op ids (so retries are harmless), photos, and the secret invite link. Open apps keep a WebSocket here
+// and hear of every new version at once.
 import { DurableObject } from 'cloudflare:workers';
 import { apply, newGroup, OpError } from '../public/js/core/ops.js';
 import { randomId, randomToken, same } from './crypto.js';
@@ -17,6 +18,36 @@ export class Group extends DurableObject {
       CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS invite (k TEXT PRIMARY KEY, secret TEXT NOT NULL);
     `);
+    // Keep-alive pings are answered without waking the object.
+    if (ctx.setWebSocketAutoResponse) ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  /** WebSocket from an app (the Worker has checked the account is a member): tells it of each new version. */
+  fetch(request) {
+    if (request.headers.get('upgrade') !== 'websocket') return new Response(null, { status: 426 });
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  webSocketMessage() {} // only pings, answered above
+
+  webSocketClose(ws, code) {
+    try {
+      ws.close(code === 1005 ? 1000 : code);
+    } catch {
+      /* already closed */
+    }
+  }
+
+  #broadcast(version) {
+    for (const ws of this.ctx.getWebSockets?.() ?? []) {
+      try {
+        ws.send(JSON.stringify({ version }));
+      } catch {
+        /* closing */
+      }
+    }
   }
 
   #load() {
@@ -26,19 +57,31 @@ export class Group extends DurableObject {
 
   #save(g, version) {
     this.sql.exec("INSERT OR REPLACE INTO doc VALUES ('g', ?, ?)", JSON.stringify(g), version);
+    this.#broadcast(version);
   }
 
   #memberOf(userId) {
     return this.sql.exec('SELECT member_id FROM links WHERE user_id = ?', userId).toArray()[0]?.member_id ?? null;
   }
 
-  /** A member with an account is called by the account's name, in every group (not renamed by others). */
-  #named(g, memberId, name) {
+  #userOf(memberId) {
+    return this.sql.exec('SELECT user_id FROM links WHERE member_id = ?', memberId).toArray()[0]?.user_id ?? null;
+  }
+
+  /**
+   * A member with an account shows the account's name (in every group, not renamed by others) and how to pay them
+   * back. True when something changed.
+   */
+  #profile(g, memberId, user) {
     const m = g.members.find((x) => x.id === memberId);
-    const n = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
-    if (!m || !n || m.name === n) return false;
-    m.name = n;
-    return true;
+    if (!m || !user) return false;
+    const before = JSON.stringify([m.name, m.pay]);
+    const n = typeof user.name === 'string' ? user.name.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+    if (n) m.name = n;
+    const pay = { ...(user.paypal ? { paypal: user.paypal } : {}), ...(user.iban ? { iban: user.iban } : {}) };
+    if (Object.keys(pay).length) m.pay = pay;
+    else delete m.pay;
+    return JSON.stringify([m.name, m.pay]) !== before;
   }
 
   #view(g, version, me) {
@@ -57,11 +100,11 @@ export class Group extends DurableObject {
     return `/api/groups/${gid}/photos/${id}`;
   }
 
-  create({ group, userId, meId, userName }) {
+  create({ group, userId, meId, user }) {
     if (this.#load()) return { error: 'exists' };
     const g = newGroup(group);
     if (!g.members.some((m) => m.id === meId)) return { error: 'me' };
-    this.#named(g, meId, userName);
+    this.#profile(g, meId, user);
     g.photo = this.#storePhotos(g.id, g.photo);
     this.sql.exec('INSERT INTO links VALUES (?, ?)', meId, userId);
     this.#save(g, 1);
@@ -74,21 +117,25 @@ export class Group extends DurableObject {
     return me ? this.#view(d.g, d.version, me) : null;
   }
 
-  /** The group's version for a member; with `userName`, their name in the group follows their account first. */
-  version(userId, userName) {
+  /** The group's version for a member; with `user`, their name and payment details follow their account first. */
+  version(userId, user) {
     const d = this.#load();
     const me = d && this.#memberOf(userId);
     if (!me) return null;
-    if (this.#named(d.g, me, userName)) this.#save(d.g, ++d.version);
+    if (this.#profile(d.g, me, user)) this.#save(d.g, ++d.version);
     return d.version;
   }
 
-  /** Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. */
+  /**
+   * Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. `events`: new
+   * expenses and payments, with the accounts of the other members they concern (to notify).
+   */
   ops(userId, ops) {
     const d = this.#load();
     const me = d && this.#memberOf(userId);
     if (!me) return { error: 'forbidden' };
     const rejected = [];
+    const added = [];
     let changed = false;
     this.ctx.storage.transactionSync(() => {
       for (const raw of ops.slice(0, 200)) {
@@ -104,7 +151,9 @@ export class Group extends DurableObject {
           }
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
+          const isNew = (op.type === 'expense.save' || op.type === 'payment.add') && !d.g.expenses.some((e) => e.id === op.input?.id);
           apply(trial, op, me, true); // strict: every rate set (index.js puts them in)
+          if (isNew) added.push(op.input.id);
           d.g = trial;
           changed = true;
           this.sql.exec('INSERT INTO ops VALUES (?, ?)', op.id, now.getTime());
@@ -116,7 +165,18 @@ export class Group extends DurableObject {
       }
       if (changed) this.#save(d.g, ++d.version);
     });
-    return { group: this.#view(d.g, d.version, me), rejected };
+    return { group: this.#view(d.g, d.version, me), rejected, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
+  }
+
+  /** Whom a new entry concerns, besides who entered it: { entry, users: [{ memberId, userId }] }. */
+  #event(g, id, me) {
+    const entry = g.expenses.find((e) => e.id === id);
+    if (!entry) return null;
+    const members = new Set([entry.paidBy, ...Object.keys(entry.shares)]);
+    if (entry.type === 'expense') for (const [m, v] of Object.entries(entry.split?.values ?? {})) if (!(v > 0)) members.delete(m);
+    members.delete(me);
+    const users = [...members].map((memberId) => ({ memberId, userId: this.#userOf(memberId) })).filter((u) => u.userId);
+    return users.length ? { entry, users } : null;
   }
 
   /** Deletes the group for everyone. Any member may do it. Returns false if not a member. */
@@ -125,6 +185,7 @@ export class Group extends DurableObject {
     this.ctx.storage.transactionSync(() => {
       for (const t of ['doc', 'links', 'ops', 'photos', 'invite']) this.sql.exec(`DELETE FROM ${t}`);
     });
+    for (const ws of this.ctx.getWebSockets?.() ?? []) ws.close(1000, 'deleted');
     return true;
   }
 
@@ -165,7 +226,7 @@ export class Group extends DurableObject {
   }
 
   /** Joins as an existing, unclaimed member, or as a new member with `name`. */
-  join(secret, userId, { memberId, name, newId, userName }) {
+  join(secret, userId, { memberId, name, newId, user }) {
     const d = this.#load();
     if (!d || !this.#checkInvite(secret)) return { error: 'invite' };
     const me = this.#memberOf(userId);
@@ -185,7 +246,7 @@ export class Group extends DurableObject {
       this.#save(d.g, ++d.version);
     }
     this.sql.exec('INSERT INTO links VALUES (?, ?)', id, userId);
-    this.#named(d.g, id, userName);
+    this.#profile(d.g, id, user);
     this.#save(d.g, ++d.version);
     return { group: this.#view(d.g, d.version, id) };
   }

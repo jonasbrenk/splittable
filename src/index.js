@@ -4,6 +4,9 @@ import { Group } from './group.js';
 import { rates, ratesInto, fillRates, retarget } from './rates.js';
 import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
+import { deliver, entryMessages } from './notify.js';
+import { pushService } from './push.js';
+import { iban as checkIban, paypalName } from '../public/js/core/pay.js';
 
 export { Accounts, Group };
 
@@ -54,8 +57,8 @@ async function api(request, env, ctx, path) {
   const method = request.method;
   const ip = request.headers.get('cf-connecting-ip') ?? 'local';
 
-  // Writes only from our own pages.
-  if (method !== 'GET' && method !== 'HEAD') {
+  // Writes (and live connections, which carry the cookie too) only from our own pages.
+  if ((method !== 'GET' && method !== 'HEAD') || request.headers.get('upgrade')) {
     // Behind a dev proxy the Worker sees another host, so the forwarded host counts too.
     let host = null;
     try {
@@ -112,18 +115,48 @@ async function api(request, env, ctx, path) {
   }
   if (path === '/api/me' && method === 'GET') return json({ user: s.user }, { headers });
   if (path === '/api/me' && method === 'PATCH') {
-    const name = String((await body(request, 10_000)).name ?? '').trim().replace(/\s+/g, ' ');
-    if (!name || name.length > 40) throw new HttpError(400, 'Name fehlt');
-    const user = await accounts(env).rename(uid, name);
-    // The name in every group follows right away.
-    await Promise.all((await accounts(env).groups(uid)).map((id) => group(env, id).version(uid, user.name)));
+    // Name and payment details; only the fields sent change.
+    const b = await body(request, 10_000);
+    const patch = {};
+    if ('name' in b) {
+      patch.name = String(b.name ?? '').trim().replace(/\s+/g, ' ');
+      if (!patch.name || patch.name.length > 40) throw new HttpError(400, 'Name fehlt');
+    }
+    if ('paypal' in b) {
+      patch.paypal = paypalName(b.paypal);
+      if (patch.paypal === false) throw new HttpError(400, 'PayPal.me-Name prüfen');
+    }
+    if ('iban' in b) {
+      patch.iban = checkIban(b.iban);
+      if (patch.iban === false) throw new HttpError(400, 'IBAN prüfen');
+    }
+    const user = await accounts(env).update(uid, patch);
+    // Every group shows it right away.
+    await Promise.all((await accounts(env).groups(uid)).map((id) => group(env, id).version(uid, user)));
     return json({ user }, { headers });
+  }
+
+  // ---- push ----
+  if (path === '/api/push/key' && method === 'GET') return json({ key: (await accounts(env).vapid()).publicKey }, { headers });
+  if (path === '/api/push' && (method === 'POST' || method === 'DELETE')) {
+    const b = await body(request, 10_000);
+    const endpoint = typeof b.endpoint === 'string' ? b.endpoint : '';
+    if (endpoint.length > 1000 || !pushService(endpoint)) throw new HttpError(400, 'Ungültig');
+    if (method === 'DELETE') {
+      await accounts(env).unsubscribe(uid, endpoint);
+      return json({ ok: true }, { headers });
+    }
+    const key = /^[A-Za-z0-9_-]{16,200}$/;
+    const { p256dh, auth } = b.keys ?? {};
+    if (!key.test(p256dh ?? '') || !key.test(auth ?? '')) throw new HttpError(400, 'Ungültig');
+    await accounts(env).subscribe(uid, { endpoint, p256dh, auth });
+    return json({ ok: true }, { headers });
   }
 
   // ---- groups ----
   if (path === '/api/groups' && method === 'GET') {
     const ids = await accounts(env).groups(uid);
-    const versions = await Promise.all(ids.map((id) => group(env, id).version(uid, s.user.name)));
+    const versions = await Promise.all(ids.map((id) => group(env, id).version(uid, s.user)));
     return json({ groups: ids.map((id, i) => ({ id, version: versions[i] })).filter((g) => g.version) }, { headers });
   }
   if (path === '/api/groups' && method === 'POST') {
@@ -131,7 +164,7 @@ async function api(request, env, ctx, path) {
     if (!ID.test(b.group?.id ?? '')) throw new HttpError(400, 'Ungültig');
     let r;
     try {
-      r = await group(env, b.group.id).create({ group: { ...b.group, at: new Date().toISOString() }, userId: uid, meId: b.meId, userName: s.user.name });
+      r = await group(env, b.group.id).create({ group: { ...b.group, at: new Date().toISOString() }, userId: uid, meId: b.meId, user: s.user });
     } catch {
       throw new HttpError(400, 'Ungültig');
     }
@@ -154,7 +187,7 @@ async function api(request, env, ctx, path) {
         memberId: typeof b.memberId === 'string' ? b.memberId : null,
         name: typeof b.name === 'string' ? b.name : '',
         newId: typeof b.newId === 'string' ? b.newId : '',
-        userName: s.user.name,
+        user: s.user,
       });
       if (r.error === 'invite') throw new HttpError(404, 'Link ungültig');
       if (r.error === 'taken') throw new HttpError(409, 'Schon vergeben');
@@ -205,9 +238,21 @@ async function api(request, env, ctx, path) {
         op.rates = r.rates;
         op.tables = r.tables;
       }
-      const r = await stub.ops(uid, b.ops);
+      const { events, ...r } = await stub.ops(uid, b.ops);
       if (r.error) throw new HttpError(404, 'Nicht gefunden');
+      if (events?.length) ctx.waitUntil(deliver(accounts(env), new URL(request.url).origin, gid, entryMessages(r.group, events)));
       return json(r, { headers });
+    }
+    if (rest === '/live' && method === 'GET') {
+      // WebSocket: the group object announces every new version (the app then syncs).
+      if (request.headers.get('upgrade') !== 'websocket') throw new HttpError(426, 'WebSocket');
+      if (!(await stub.version(uid))) throw new HttpError(404, 'Nicht gefunden');
+      return stub.fetch(request);
+    }
+    if (rest === '/push' && method === 'PUT') {
+      if (!(await stub.version(uid))) throw new HttpError(404, 'Nicht gefunden');
+      const user = await accounts(env).mute(uid, gid, (await body(request, 1000)).muted === true);
+      return json({ user }, { headers });
     }
     if (rest === '/invite' && method === 'POST') {
       const secret = await stub.invite(uid);
@@ -232,6 +277,10 @@ async function api(request, env, ctx, path) {
         },
       });
       if (!ok) throw new HttpError(429, 'Tageslimit für Einladungen erreicht. Morgen geht es wieder.');
+      if (ok.notify) {
+        const message = { title: p.name, body: `${s.user.name} lädt dich in die Gruppe ein`, url: '/', tag: `i-${gid}` };
+        ctx.waitUntil(deliver(accounts(env), new URL(request.url).origin, null, [{ userId: ok.notify, message }]));
+      }
       return json({ ok: true }, { headers });
     }
     const p = rest.match(/^\/photos\/([a-f0-9]{20})$/);

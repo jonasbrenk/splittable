@@ -589,6 +589,15 @@ html.sheet-dragging .sheet-screen { border-radius: 20px 20px 0 0; box-shadow: 0 
 }
 .g-summary-list { flex-basis: 100%; margin: 2px 0 0; padding: 2px 0 0 12px; list-style: none; border-left: 2px solid var(--sep); display: grid; gap: 4px; font-size: 15px; color: var(--text-2); }
 .g-summary-list b { font-weight: 600; }
+.g-summary-line { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.g-summary-line:active { opacity: 0.6; }
+.g-summary-line .i { width: 14px; height: 14px; opacity: 0.45; }
+/* Settling (ui/settle.js) */
+.settle-actions { display: grid; justify-items: center; gap: 4px; margin: 0 16px; }
+.settle-actions .btn { width: 100%; margin: 0; }
+.settle-actions .link { padding: 10px 16px; }
+.sheet.settle .list.card { margin-bottom: 16px; }
+.sub.mono { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .sheet-text.bad-text { color: var(--neg); }
 .sheet .list.card + .confirm-actions { margin-top: 16px; }
 .g-summary-more { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 8px 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 15px; font-weight: 600; }
@@ -696,10 +705,11 @@ a.row:active, button.row:active, .swipe-content:active { background: var(--surfa
 .swipe.removing { animation: collapse 0.25s var(--ease) forwards; }
 .swipe.flash .swipe-content { animation: flash 1.6s var(--ease); }
 @keyframes collapse { to { max-height: 0; opacity: 0; } }
+/* A tint over the row's own (opaque) background: the delete action behind it never shows through. */
 @keyframes flash {
-  0% { background: var(--accent-soft); transform: translateY(-6px); }
-  25% { background: var(--accent-soft); transform: none; }
-  100% { background: var(--surface); }
+  0% { box-shadow: inset 0 0 0 100vmax var(--accent-soft); transform: translateY(-6px); }
+  25% { box-shadow: inset 0 0 0 100vmax var(--accent-soft); transform: none; }
+  100% { box-shadow: inset 0 0 0 100vmax transparent; }
 }
 
 .transfer.mine .row-title { font-weight: 650; }
