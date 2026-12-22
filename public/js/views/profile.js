@@ -12,7 +12,8 @@ import { checkForUpdates } from '../update.js';
 import { isInstalled, openInstall } from '../ui/install.js';
 import { shareLink } from '../ui/share.js';
 import { formatIban, iban, paypalName } from '../core/pay.js';
-import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
+import { disablePush, enablePush, pushEnabled, pushSupported, PushError } from '../push.js';
+import { savedSwitch, switchAttrs } from '../ui/switch.js';
 
 let pushOn = false; // this device, as last checked (the check is async; kept across live re-renders)
 
@@ -110,7 +111,7 @@ export default {
         ${pushSupported()
           ? html`<ul class="list card">
               <li>
-                <label class="row">${icon('bell')}<span class="row-main row-title">Mitteilungen</span><input type="checkbox" class="switch" data-push ${pushOn ? 'checked' : ''}></label>
+                <label class="row">${icon('bell')}<span class="row-main row-title">Mitteilungen</span><input type="checkbox" ${switchAttrs('push', pushOn)}></label>
               </li>
             </ul>`
           : ''}
@@ -133,38 +134,27 @@ export default {
     });
     on('[data-password]', passwordSheet);
     on('[data-pay]', paySheet);
-    const push = root.querySelector('[data-push]');
-    if (push) {
-      pushEnabled().then((v) => (push.checked = pushOn = v), () => {});
-      push.addEventListener('change', async () => {
-        push.disabled = true;
-        if (push.checked) {
-          const r = await enablePush();
-          pushOn = r === 'on';
-          if (r === 'denied') toast('Mitteilungen in den Einstellungen erlauben', { error: true, icon: 'bell' });
-          else toast(pushOn ? 'Mitteilungen aktiviert' : 'Aktivieren fehlgeschlagen', { error: !pushOn });
-        } else {
-          await disablePush();
-          pushOn = false;
-          toast('Mitteilungen deaktiviert');
-        }
-        push.checked = pushOn;
-        push.disabled = false;
+    if (pushSupported()) {
+      // This device's state is known only after an async check.
+      pushEnabled().then((v) => {
+        pushOn = v;
+        const input = root.querySelector('[data-switch=push]');
+        if (input && !input.classList.contains('saving')) input.checked = v;
+      }, () => {});
+      savedSwitch(root, 'push', {
+        saved: () => pushOn,
+        save: (on) => (on ? enablePush() : disablePush()),
+        done: (on) => {
+          pushOn = on;
+          toast(on ? 'Mitteilungen aktiviert' : 'Mitteilungen deaktiviert');
+        },
+        failed: (err) => {
+          if (err instanceof PushError && err.message === 'denied') toast('Mitteilungen in den Einstellungen erlauben', { error: true, icon: 'bell' });
+          else if (err instanceof PushError) toast('Auf diesem Gerät nicht möglich', { error: true });
+          else toastError(err);
+        },
       });
     }
-    on('[data-install]', openInstall);
-    on('[data-share-app]', () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin }));
-    on('[data-update]', async (e) => {
-      const btn = e.currentTarget;
-      const title = btn.querySelector('.row-title');
-      btn.disabled = true;
-      title.textContent = 'Suche …';
-      const r = await checkForUpdates();
-      if (r === 'current') toast('App ist aktuell');
-      else if (r === 'offline') toastError(null);
-      title.textContent = 'Nach Updates suchen';
-      btn.disabled = false;
-    });
     on('[data-logout]', async (e) => {
       const btn = e.currentTarget;
       const title = btn.querySelector('.row-title');

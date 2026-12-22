@@ -326,7 +326,7 @@ export const store = {
   },
   /** Push messages about this group on or off (all my devices). */
   async setMuted(gid, muted) {
-    user = (await api(`/groups/${gid}/push`, { method: 'PUT', body: { muted } })).user;
+    user = (await api(`/groups/${gid}/push`, { method: 'PUT', body: { muted }, timeout: 10_000 })).user;
     changed();
   },
   changePassword: (old, password) => api('/auth/password', { method: 'POST', body: { old, password } }),

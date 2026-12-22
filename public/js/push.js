@@ -12,7 +12,12 @@ const subscription = async () => (await (await registration())?.pushManager.getS
 const bytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
 const sameKey = (a, b) => a && a.byteLength === b.length && new Uint8Array(a).every((x, i) => x === b[i]);
 
-const send = (sub) => api('/push', { method: 'POST', body: sub.toJSON() });
+const WAIT = 10_000; // bad network: give up after this, so the switch never hangs
+
+const send = (sub) => api('/push', { method: 'POST', body: sub.toJSON(), timeout: WAIT });
+
+/** `promise`, or a TypeError (like offline) after `ms`. */
+const within = (promise, ms = WAIT) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new TypeError('timeout')), ms))]);
 
 /** On for this device and account: allowed, and subscribed. */
 export async function pushEnabled() {
@@ -20,29 +25,29 @@ export async function pushEnabled() {
   return !!(await subscription());
 }
 
-/** Asks for permission (call from a tap) and subscribes. Resolves to 'on', 'denied' or 'failed'. */
+/**
+ * Asks for permission (call right in a tap) and subscribes. Throws PushError ('denied' | 'unsupported'), or a TypeError
+ * when offline or too slow.
+ */
 export async function enablePush() {
-  if ((await Notification.requestPermission()) !== 'granted') return 'denied';
-  try {
-    const reg = await registration();
-    if (!reg) return 'failed';
-    const { key } = await api('/push/key');
-    const old = await reg.pushManager.getSubscription();
-    if (old && !sameKey(old.options.applicationServerKey, bytes(key))) await old.unsubscribe();
-    const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) }));
-    await send(sub);
-    return 'on';
-  } catch {
-    return 'failed';
-  }
+  if ((await Notification.requestPermission()) !== 'granted') throw new PushError('denied');
+  const reg = await registration();
+  if (!reg) throw new PushError('unsupported');
+  const { key } = await api('/push/key', { timeout: WAIT });
+  const old = await reg.pushManager.getSubscription();
+  if (old && !sameKey(old.options.applicationServerKey, bytes(key))) await old.unsubscribe();
+  const sub = (await reg.pushManager.getSubscription()) ?? (await within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) })));
+  await send(sub);
 }
+
+export class PushError extends Error {}
 
 /** Off for this device (also before signing out, so the next account does not get them). */
 export async function disablePush() {
   if (!pushSupported()) return;
   const sub = await subscription().catch(() => null);
   if (!sub) return;
-  await api('/push', { method: 'DELETE', body: { endpoint: sub.endpoint } }).catch(() => {});
+  await api('/push', { method: 'DELETE', body: { endpoint: sub.endpoint }, timeout: WAIT }).catch(() => {}); // the server drops it anyway once the push service says it ended
   await sub.unsubscribe().catch(() => {});
 }
 

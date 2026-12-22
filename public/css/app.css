@@ -1089,6 +1089,23 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
   transition: transform 0.3s var(--spring);
 }
 .switch:checked { background: var(--pos); }
+/* Saving (ui/switch.js): a spinner in the knob, which goes with it. */
+.switch.saving::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 8.5px;
+  left: 8.5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.12);
+  border-top-color: var(--text-2);
+  transition: translate 0.3s var(--spring);
+  animation: knob-spin 0.7s linear infinite;
+}
+.switch.saving:checked::before { translate: 20px 0; border-top-color: var(--pos); }
+@keyframes knob-spin { to { rotate: 360deg; } }
 .switch:checked::after { transform: translateX(20px); }
 /* Pressed: the knob stretches towards where it will go (as on iOS). */
 .switch::after { transition: transform 0.3s var(--spring), width 0.2s var(--spring); }
