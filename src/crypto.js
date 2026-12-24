@@ -8,12 +8,6 @@ export const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 export const randomToken = (bytes = 32) => b64url(crypto.getRandomValues(new Uint8Array(bytes)));
-// Recovery codes: 20 characters without look-alikes (Crockford's base 32), 100 bits: nothing to guess.
-const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const recoveryCode = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => ALPHABET[b & 31]).join('').replace(/(.{5})(?=.)/g, '$1-');
-/** As typed by hand: any case, with or without dashes, O for 0, I or L for 1. */
-export const plainCode = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-
 export const randomId = () => hex(crypto.getRandomValues(new Uint8Array(10)));
 export const sha256 = async (s) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
 

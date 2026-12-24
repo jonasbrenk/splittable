@@ -706,40 +706,6 @@ test('worker: devices: noted for sessions from before, not without "stay signed 
   assert.equal(count(), 2);
   await a('POST', '/api/auth/password', { old: 'tester-passwort', password: 'neues-passwort' });
   assert.equal(count(), 1);
-});
-
-test('worker: a forgotten password: new one by recovery code, once', async () => {
-  const a = await worker();
-  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
-  const make = (password) => a('POST', '/api/auth/recovery-code', { password });
-  const recover = (call, code, password, email = 'a@x.de') => call('POST', '/api/auth/recover', { email, code, password });
-  assert.equal((await a('GET', '/api/me')).data.user.recovery, false);
-  assert.equal((await make('falsch-falsch')).status, 401);
-  const first = (await make('tester-passwort')).data.code;
-  const r = await make('tester-passwort');
-  assert.match(r.data.code, /^([0-9A-Z]{5}-){3}[0-9A-Z]{5}$/);
-  assert.equal(r.data.user.recovery, true);
-  const sql = a.env.ACCOUNTS.get('global').sql;
-  assert.ok(!JSON.stringify(sql.exec('SELECT * FROM recovery').toArray()).includes(r.data.code.replaceAll('-', '')));
-
-  const b = await worker(a);
-  assert.equal((await recover(b, first, 'neues-passwort')).status, 401); // replaced
-  assert.equal((await recover(b, r.data.code, 'neues-passwort', 'x@x.de')).status, 401);
-  assert.equal((await recover(b, r.data.code, 'kurz')).status, 400);
-  // As typed by hand, and twice at once: works once.
-  const typed = r.data.code.toLowerCase().replaceAll('-', ' ').replaceAll('0', 'o').replaceAll('1', 'l');
-  const c = await worker(a);
-  const both = await Promise.all([recover(b, typed, 'neues-passwort'), recover(c, typed, 'neues-passwort')]);
-  assert.deepEqual(both.map((x) => x.status).sort(), [200, 401]);
-  const inside = both[0].status === 200 ? b : c;
-  assert.equal((await inside('GET', '/api/me')).data.user.recovery, false);
-  assert.equal((await a('GET', '/api/me')).status, 401); // signed out everywhere else
-  assert.equal((await a('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort' })).status, 401);
-  // A new password ends the code: whoever knew the old one may have made it.
-  const last = (await inside('POST', '/api/auth/recovery-code', { password: 'neues-passwort' })).data.code;
-  const changed = await inside('POST', '/api/auth/password', { old: 'neues-passwort', password: 'drittes-passwort' });
-  assert.equal(changed.data.user.recovery, false);
-  assert.equal((await recover(a, last, 'viertes-passwort')).status, 401);
-  await inside('DELETE', '/api/me', { password: 'drittes-passwort' });
-  for (const t of ['devices', 'recovery', 'sessions']) assert.equal(sql.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n, 0, t);
+  await a('DELETE', '/api/me', { password: 'neues-passwort' });
+  assert.equal(count(), 0);
 });

@@ -78,60 +78,13 @@ function passwordSheet() {
         const f = new FormData(form);
         try {
           if (String(f.get('password')).length < 8) throw Object.assign(new Error('Passwort: mindestens 8 Zeichen'), { status: 400 });
-          const had = store.user().recovery;
           await store.changePassword(String(f.get('old')), String(f.get('password')));
           close();
-          toast(had ? 'Passwort geändert, Code ungültig' : 'Passwort geändert');
+          toast('Passwort geändert');
         } catch (err) {
           error.textContent = err.status ? err.message : 'Keine Verbindung';
           error.hidden = false;
         }
-      });
-    },
-  });
-}
-
-/** Makes a recovery code (with the password) and shows it, once. */
-function recoverySheet() {
-  return openSheet({
-    title: 'Wiederherstellungscode',
-    cancel: true,
-    body: html`<div data-step>
-      <p class="sheet-text">Damit setzt du ein neues Passwort, falls du deins vergisst.${store.user().recovery ? ' Ein neuer Code ersetzt den bisherigen.' : ''}</p>
-      <form class="prompt stack">
-        <input class="vh" type="email" name="username" autocomplete="username" value="${store.loginEmail()}" tabindex="-1" aria-hidden="true">
-        <input class="field" type="password" name="password" placeholder="Passwort" autocomplete="current-password">
-        <p class="form-error" hidden></p>
-        <button class="btn primary block" type="submit">Code erstellen</button>
-      </form>
-    </div>`,
-    mount(node, close) {
-      const form = node.querySelector('form');
-      const error = node.querySelector('.form-error');
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        busy(form.querySelector('[type=submit]'), async () => {
-          let code;
-          try {
-            code = await store.createRecoveryCode(String(new FormData(form).get('password')));
-          } catch (err) {
-            error.textContent = err.status ? err.message : 'Keine Verbindung';
-            error.hidden = false;
-            return;
-          }
-          const step = node.querySelector('[data-step]');
-          node.querySelector('.link[data-done]')?.remove(); // made already: only "Fertig"
-          step.innerHTML = html`
-            <p class="recovery-code">${code}</p>
-            <p class="sheet-text">Bewahre ihn sicher auf, z. B. im Passwortmanager. Er wird nur jetzt angezeigt und gilt einmal.</p>
-            <div class="prompt stack">
-              <button class="btn primary block" type="button" data-copy>Kopieren</button>
-              <button class="btn ghost block" type="button" data-done>Fertig</button>
-            </div>`;
-          step.querySelector('[data-done]').addEventListener('click', () => close());
-          step.querySelector('[data-copy]').addEventListener('click', () =>
-            navigator.clipboard.writeText(code).then(() => toast('Code kopiert'), () => toast('Kopieren nicht möglich', { error: true })));
-        });
       });
     },
   });
@@ -189,7 +142,6 @@ export default {
         <ul class="list card">
           <li><button class="row" data-rename>${icon('pencil')}<span class="row-main row-title">Name ändern</span>${icon('chevron', 'row-chevron')}</button></li>
           <li><button class="row" data-password>${icon('lock')}<span class="row-main row-title">Passwort ändern</span>${icon('chevron', 'row-chevron')}</button></li>
-          <li><button class="row" data-recovery>${icon('note')}<span class="row-main"><span class="row-title">Wiederherstellungscode</span><span class="sub">${u.recovery ? 'Eingerichtet' : 'Falls du dein Passwort vergisst'}</span></span>${icon('chevron', 'row-chevron')}</button></li>
           <li><button class="row" data-pay>${icon('wallet')}<span class="row-main row-title">Zahlungsdaten</span>${icon('chevron', 'row-chevron')}</button></li>
         </ul>
         ${pushSupported()
@@ -218,7 +170,6 @@ export default {
       if (name) await store.updateMe({ name }).catch(toastError);
     });
     on('[data-password]', passwordSheet);
-    on('[data-recovery]', recoverySheet);
     on('[data-pay]', paySheet);
     on('[data-install]', openInstall);
     on('[data-delete-account]', deleteSheet);

@@ -115,15 +115,6 @@ async function api(request, env, ctx, path) {
     if (r.error) throw new HttpError(401, 'E-Mail oder Passwort falsch');
     return signedIn(request, env, r, remember);
   }
-  if (path === '/api/auth/recover' && method === 'POST') {
-    const b = await body(request, 10_000);
-    const c = credentials(b, false);
-    const remember = b.remember !== false;
-    const r = await accounts(env).recover({ emailHash: await emailHash(env, c.email), code: String(b.code ?? ''), password: c.password, ip, remember });
-    if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
-    if (r.error) throw new HttpError(401, 'E-Mail oder Code falsch');
-    return signedIn(request, env, r, remember);
-  }
   if (path === '/api/auth/logout' && method === 'POST') {
     const s = await auth(request, env);
     if (s) await accounts(env).logout(s.tokenHash);
@@ -144,14 +135,7 @@ async function api(request, env, ctx, path) {
     const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip, tokenHash: s.tokenHash, deviceHash: await deviceHash(request) });
     if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'Altes Passwort falsch');
-    return json({ ok: true, user: r.user }, { headers });
-  }
-  if (path === '/api/auth/recovery-code' && method === 'POST') {
-    const b = await body(request, 10_000);
-    const r = await accounts(env).createRecovery({ userId: uid, password: String(b.password ?? ''), ip });
-    if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
-    if (r.error) throw new HttpError(401, 'Passwort falsch');
-    return json(r, { headers });
+    return json({ ok: true }, { headers });
   }
   if (path === '/api/me' && method === 'GET') return json({ user: s.user }, { headers });
   if (path === '/api/me' && method === 'PATCH') {
@@ -212,7 +196,7 @@ async function api(request, env, ctx, path) {
     const versions = await Promise.all(ids.map((id) => group(env, id).version(uid, s.user)));
     // Signed in since before devices were noted: noted now.
     if (s.remember && !cookie(request, DEVICE)) headers['set-cookie'] = [headers['set-cookie'] ?? [], deviceCookie(await accounts(env).trust(uid))].flat();
-    return json({ groups: ids.map((id, i) => ({ id, version: versions[i] })).filter((g) => g.version), recovery: s.user.recovery }, { headers });
+    return json({ groups: ids.map((id, i) => ({ id, version: versions[i] })).filter((g) => g.version) }, { headers });
   }
   if (path === '/api/groups' && method === 'POST') {
     const b = await body(request);

@@ -229,9 +229,6 @@ html.sheet-dragging .sheet-screen { border-radius: 20px 20px 0 0; box-shadow: 0 
 .btn.small { padding: 8px 14px; font-size: 14px; border-radius: 99px; }
 .btn.block { display: flex; width: calc(100% - 32px); margin: 28px 16px 0; }
 .link { color: var(--accent); font-size: 15px; font-weight: 500; }
-.forgot { display: block; margin: 14px auto 0; padding: 8px 12px; }
-.is-register .forgot { visibility: hidden; }
-.recovery-code { margin: 4px 20px 16px; padding: 16px 8px; border-radius: 14px; background: var(--surface-2); font: 600 17px/1.4 ui-monospace, Menlo, monospace; text-align: center; user-select: all; -webkit-user-select: all; }
 .link.strong { font-weight: 600; font-size: 17px; }
 
 .pressable { transition: transform 0.25s var(--ease); }

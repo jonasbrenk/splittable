@@ -1,13 +1,13 @@
 // Accounts Durable Object (one instance): users, sessions, group memberships, login rate limits.
 // Password hashing runs here because Durable Objects have enough CPU time for it.
 import { DurableObject } from 'cloudflare:workers';
-import { hashPassword, plainCode, randomId, randomToken, recoveryCode, same, sha256 } from './crypto.js';
+import { hashPassword, randomId, randomToken, same, sha256 } from './crypto.js';
 import { vapidKeys } from './push.js';
 import { deliver } from './notify.js';
 
 const DAY = 86_400_000;
 const SESSION_DAYS = 365;
-const LIMITS = { login: [10, 15 * 60_000], recover: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY] };
+const LIMITS = { login: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY] };
 const MAX_PENDING = 30; // open invitations per e-mail address
 const INVITE_DAYS = 90; // open invitations by e-mail; as in group.js
 const secretOf = (token) => token.slice(token.indexOf('.') + 1);
@@ -40,8 +40,6 @@ export class Accounts extends DurableObject {
       CREATE TABLE IF NOT EXISTS push_mute (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
       -- Devices an account has signed in on (a cookie of their own): not locked out when others try its password.
       CREATE TABLE IF NOT EXISTS devices (token_hash TEXT NOT NULL, user_id TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (token_hash, user_id));
-      -- For a forgotten password: one code per account, used once.
-      CREATE TABLE IF NOT EXISTS recovery (user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       -- How to pay someone back (shown to the members of their groups). Own table: older code keeps working.
       CREATE TABLE IF NOT EXISTS user_pay (user_id TEXT PRIMARY KEY, paypal TEXT, iban TEXT);
@@ -90,7 +88,7 @@ export class Accounts extends DurableObject {
     const u = this.sql.exec('SELECT u.id, u.name, p.paypal, p.iban FROM users u LEFT JOIN user_pay p ON p.user_id = u.id WHERE u.id = ?', id).toArray()[0];
     if (!u) return null;
     const muted = this.sql.exec('SELECT group_id FROM push_mute WHERE user_id = ?', id).toArray().map((r) => r.group_id);
-    return { id: u.id, name: u.name, paypal: u.paypal ?? null, iban: u.iban ?? null, muted, recovery: this.hasRecovery(id) };
+    return { id: u.id, name: u.name, paypal: u.paypal ?? null, iban: u.iban ?? null, muted };
   }
 
   async register({ emailHash, password, name, ip, remember }) {
@@ -167,42 +165,7 @@ export class Accounts extends DurableObject {
     return check && same(check.hash, row.pw_hash) ? 'ok' : 'wrong';
   }
 
-  hasRecovery(userId) {
-    return this.sql.exec('SELECT 1 FROM recovery WHERE user_id = ?', userId).toArray().length > 0;
-  }
-
-  /** A new recovery code (needs the password: whoever only has an open session must not get in for good). Replaces the last one. */
-  async createRecovery({ userId, password, ip }) {
-    const r = await this.checkPassword({ userId, password, ip });
-    if (r !== 'ok') return { error: r };
-    const code = recoveryCode();
-    const hash = await sha256(plainCode(code));
-    this.sql.exec('INSERT OR REPLACE INTO recovery VALUES (?, ?, ?)', userId, hash, Date.now());
-    return { code, user: this.#user(userId) };
-  }
-
-  /** New password by recovery code: the code is used up, all devices are signed out, this one is signed in. */
-  async recover({ emailHash, code, password, ip, remember }) {
-    // Only per address: a limit per account would let others block it, and the code cannot be guessed.
-    if (!this.#allow('recover', [ip])) return { error: 'limit' };
-    const codeHash = await sha256(plainCode(code));
-    const find = () => {
-      const r = this.sql.exec('SELECT u.id, r.code_hash FROM users u JOIN recovery r ON r.user_id = u.id WHERE u.email_hash = ?', emailHash).toArray()[0];
-      return r && same(r.code_hash, codeHash) ? r.id : null;
-    };
-    if (!find()) return { error: 'wrong' };
-    const pw = await hashPassword(password);
-    const id = find(); // again: used meanwhile?
-    if (!id) return { error: 'wrong' };
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec('DELETE FROM recovery WHERE user_id = ?', id);
-      this.sql.exec('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', pw.hash, pw.salt, pw.iterations, id);
-      this.logoutAll(id);
-    });
-    return { user: this.#user(id), token: await this.#session(id, remember) };
-  }
-
-  /** New password; every other device is signed out (whoever knew the old one), and the recovery code ends (they may have made it). */
+  /** New password; every other device is signed out (whoever knew the old one). */
   async changePassword({ userId, old, password, ip, tokenHash, deviceHash = null }) {
     const r = await this.checkPassword({ userId, password: old, ip });
     if (r !== 'ok') return { error: r };
@@ -213,8 +176,7 @@ export class Accounts extends DurableObject {
     this.sql.exec('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_session)', userId);
     this.#endPush();
     this.sql.exec('DELETE FROM devices WHERE user_id = ? AND token_hash != ?', userId, deviceHash ?? '');
-    this.sql.exec('DELETE FROM recovery WHERE user_id = ?', userId);
-    return { user: this.#user(userId) };
+    return { ok: true };
   }
 
   /**
@@ -225,7 +187,7 @@ export class Accounts extends DurableObject {
     const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
     if (!u) return;
     this.ctx.storage.transactionSync(() => {
-      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former', 'devices', 'recovery']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
+      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former', 'devices']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
       this.#endPush();
       this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
       this.sql.exec('DELETE FROM users WHERE id = ?', userId);
