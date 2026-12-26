@@ -79,10 +79,14 @@ export const passwordPage = page({
   fields: () => html`
     <input class="vh" type="email" name="username" autocomplete="username" value="${store.loginEmail()}" tabindex="-1" aria-hidden="true">
     ${field('Aktuelles Passwort', 'old', html`type="password" autocomplete="current-password" enterkeyhint="next"`)}
-    ${field('Neues Passwort', 'password', html`type="password" autocomplete="new-password" enterkeyhint="done"`)}`,
+    ${field('Neues Passwort', 'password', html`type="password" autocomplete="new-password" enterkeyhint="next"`)}
+    ${field('Neues Passwort wiederholen', 'repeat', html`type="password" autocomplete="new-password" enterkeyhint="done"`)}`,
   note: 'Mindestens 8 Zeichen',
-  ready: (v) => !!v.old && v.password.length >= 8,
-  save: (v) => store.changePassword(v.old, v.password),
+  ready: (v) => !!v.old && v.password.length >= 8 && !!v.repeat,
+  async save(v) {
+    if (v.repeat !== v.password) throw wrong('repeat', 'Die neuen Passwörter sind verschieden');
+    await store.changePassword(v.old, v.password);
+  },
   saved: 'Passwort geändert',
 });
 
