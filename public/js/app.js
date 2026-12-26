@@ -19,6 +19,7 @@ import { toastNavigated } from './ui/toast.js';
 import { installBanner } from './ui/install.js'; // also catches the browser's install prompt from the start
 import settings from './views/settings.js';
 import newGroup from './views/new-group.js';
+import rateHistory from './views/history.js';
 import joinLink from './views/join-link.js';
 
 route('/', home);
@@ -32,6 +33,7 @@ route('/g/:id', groupView);
 route('/g/:id/salden', balancesView);
 route('/g/:id/statistik', statsView);
 route('/g/:id/verlauf', activity);
+route('/g/:id/kurse', rateHistory);
 route('/g/:id/einstellungen', settings);
 route('/g/:id/neu', expenseForm);
 route('/g/:id/zahlung', payment);

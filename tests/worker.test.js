@@ -685,3 +685,31 @@ test('worker: wrong passwords stop the connection they come from, never the acco
     Date.now = realNow;
   }
 });
+
+test('worker: rates of many days: only what was asked for, today by the newest table, signed in only', async () => {
+  const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const saved = { caches: globalThis.caches, fetch: globalThis.fetch };
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  globalThis.fetch = async (url) => {
+    const m = String(url).match(/currency-api@([\w-]+)\/|\/\/([\w-]+)\.currency-api/);
+    const want = m?.[1] ?? m?.[2];
+    const d = want === 'latest' ? day(-1) : want;
+    if (d === day(0)) return new Response('{}', { status: 404 }); // not out yet
+    return new Response(JSON.stringify({ date: d, eur: { eur: 1, pen: d === day(-1) ? 4 : 5, usd: 1.1 } }));
+  };
+  try {
+    const call = await worker();
+    const get = (dates, cur = 'PEN,EUR,XXX') => call('GET', `/api/rates/history?dates=${dates}&cur=${cur}`);
+    assert.equal((await get(day(-3))).status, 401);
+    await call('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
+    const r = await get([day(-3), day(0)]);
+    assert.deepEqual(r.data, { tables: { [day(-3)]: { PEN: 5, EUR: 1, XXX: null }, [day(-1)]: { PEN: 4, EUR: 1, XXX: null } }, failed: [] });
+    for (const bad of [[''], ['2020-01-01'], [Array.from({ length: 13 }, (_, i) => day(-i))], [day(-3), 'pen']]) assert.equal((await get(...bad)).status, 400);
+    globalThis.fetch = async () => {
+      throw new Error('down');
+    };
+    assert.deepEqual((await get(day(-3))).data, { tables: {}, failed: [day(-3)] });
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

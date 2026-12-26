@@ -26,6 +26,7 @@ async function fetchRates(date) {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const FIRST_DAY = '2024-03-02';
 const weekBefore = (date) => new Date(Date.parse(`${date}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
 const rate = (eur, from, to) => (eur?.[from] && eur?.[to] ? Number((eur[to] / eur[from]).toPrecision(6)) : null);
 
@@ -33,7 +34,7 @@ const rate = (eur, from, to) => (eur?.[from] && eur?.[to] ? Number((eur[to] / eu
 async function cached(origin, ctx, day) {
   const today = new Date().toISOString().slice(0, 10);
   let date = day ?? today;
-  if (!DAY.test(date) || date >= today || date < '2024-03-02') date = 'latest';
+  if (!DAY.test(date) || date >= today || date < FIRST_DAY) date = 'latest';
 
   const cache = caches.default;
   const key = new Request(`${origin}/api/rates/${date}${date === 'latest' ? `-${today}` : ''}`);
@@ -59,6 +60,30 @@ async function cached(origin, ctx, day) {
 export async function rates(request, ctx) {
   const url = new URL(request.url);
   return cached(url.origin, ctx, url.searchParams.get('date'));
+}
+
+/**
+ * GET /api/rates/history?dates=…&cur=…: a few currencies on up to 12 days (more would be too many requests at once):
+ * { tables: { date: { CUR: units per 1 EUR, null: none } }, failed: [dates to ask for again] }. A day without a table
+ * of its own (today's not out yet) brings the newest one, under that one's date.
+ */
+export async function history(request, ctx) {
+  const url = new URL(request.url);
+  const list = (name) => [...new Set((url.searchParams.get(name) ?? '').split(','))];
+  const dates = list('dates');
+  const currencies = list('cur');
+  if (dates.length > 12 || currencies.length > 50 || !dates.every((d) => DAY.test(d) && d >= FIRST_DAY) || !currencies.every((c) => /^[A-Z]{3}$/.test(c))) return null;
+  const tables = {};
+  const failed = [];
+  await Promise.all(
+    dates.map(async (d) => {
+      const res = await cached(url.origin, ctx, d).catch(() => null);
+      if (!res?.ok) return failed.push(d);
+      const t = await res.json();
+      tables[t.date] = Object.fromEntries(currencies.map((c) => [c, t.eur[c] ?? null]));
+    }),
+  );
+  return { tables, failed };
 }
 
 /**

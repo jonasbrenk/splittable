@@ -1,4 +1,5 @@
 // Group settings: look, currency, members, sharing.
+import { foreignCurrencies } from '../core/history.js';
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, groupTile, owed, GROUP_COLORS } from '../ui/bits.js';
@@ -297,6 +298,7 @@ export default {
         <ul class="list card">
           <li><a class="row" href="/g/${g.id}/statistik">${icon('chart')}<span class="row-main row-title">Statistik</span>${icon('chevron', 'row-chevron')}</a></li>
           <li><a class="row" href="/g/${g.id}/verlauf">${icon('clock')}<span class="row-main row-title">Verlauf</span>${icon('chevron', 'row-chevron')}</a></li>
+          ${foreignCurrencies(g).length ? html`<li><a class="row" href="/g/${g.id}/kurse">${icon('cash')}<span class="row-main row-title">Kurse</span>${icon('chevron', 'row-chevron')}</a></li>` : ''}
           <li><button class="row" data-export>${icon('download')}<span class="row-main row-title">Als CSV exportieren</span></button></li>
         </ul>
 

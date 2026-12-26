@@ -2,6 +2,8 @@
 // A table: { date, eur } with `date` the day it is for (asked for today, it may be yesterday's: the newest published).
 // Rates are units of `to` per 1 unit of `from` (6 significant digits), computed exactly like the server does.
 
+import { api } from '../api.js';
+
 const KEY = 'sf-rates';
 const memory = new Map(); // asked-for date → table
 
@@ -103,4 +105,53 @@ export async function ratesFor(needed, to) {
     if (got[i].date !== date) tables[date] = got[i].date;
   }
   return { rates, tables };
+}
+
+// ---- many days (views/history.js) ----
+
+const PAST = 'sf-rates-past'; // { date: { CUR: units per 1 EUR, or null: not in that day's table } }: a day's never change
+const PER_REQUEST = 12;
+const asked = new Map(); // date|currencies → when: a day without a table of its own is not asked for all the time
+
+function past() {
+  try {
+    return JSON.parse(localStorage.getItem(PAST)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+const has = (t, currencies) => !!t && currencies.every((c) => c in t);
+
+/** What is on hand of the rates of these days: { date: { CUR: … } } (also a newer day's than asked, see below). */
+export function pastRates(dates, currencies) {
+  const all = past();
+  return Object.fromEntries(Object.entries(all).filter(([d, t]) => d >= dates[0] && d <= dates.at(-1) && has(t, currencies)));
+}
+
+/** Loads the days missing; true when something new came. Throws when offline. */
+export async function loadPastRates(dates, currencies) {
+  const all = past();
+  const key = (d) => `${d}|${currencies}`;
+  const missing = dates.filter((d) => !has(all[d], currencies) && Date.now() - (asked.get(key(d)) ?? 0) > 600_000);
+  if (!missing.length) return false;
+  const parts = [];
+  for (let i = 0; i < missing.length; i += PER_REQUEST) parts.push(missing.slice(i, i + PER_REQUEST));
+  const got = await Promise.allSettled(parts.map((p) => api(`/rates/history?dates=${p}&cur=${currencies}`)));
+  const next = past();
+  let any = false;
+  got.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return;
+    any = true;
+    for (const d of parts[i]) if (!r.value.failed.includes(d)) asked.set(key(d), Date.now());
+    for (const [d, t] of Object.entries(r.value.tables)) next[d] = { ...next[d], ...t };
+  });
+  if (!any) throw got[0].reason;
+  const keep = Object.entries(next).sort(([a], [b]) => a.localeCompare(b)).slice(-1000);
+  try {
+    localStorage.setItem(PAST, JSON.stringify(Object.fromEntries(keep)));
+  } catch {
+    /* full */
+  }
+  return true;
 }

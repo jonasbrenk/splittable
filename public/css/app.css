@@ -771,6 +771,29 @@ a.row:active, button.row:active, .swipe-content:active { background: var(--surfa
 .dot.accent { background: var(--accent); }
 .dot.muted { background: var(--text-3); }
 
+/* ---------- exchange rates ---------- */
+
+/* Eight colours that stay apart for colour-blind eyes too, in this order (checked against both surfaces). */
+.fx-page { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; }
+@media (prefers-color-scheme: dark) { .fx-page { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; } }
+.fx-day { display: flex; flex-direction: column; gap: 2px; margin: 14px 20px 10px; }
+.fx-day strong { font-size: 20px; letter-spacing: -0.02em; }
+.fx-card { margin: 0 16px; padding: 8px 0 6px; outline-offset: 2px; touch-action: pan-y; cursor: crosshair; }
+.fx-card + .list { margin-top: 16px; }
+.fx-plot { display: block; width: 100%; height: auto; overflow: visible; }
+.fx-text { font-size: 11px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.fx-name { font-weight: 600; fill: var(--text); }
+.fx-grid, .fx-zero, .fx-start, .fx-cross { stroke: var(--sep); stroke-width: 1; }
+.fx-zero, .fx-start, .fx-cross { stroke: var(--text-3); }
+.fx-start { stroke-dasharray: 3 3; }
+.fx-before { fill: var(--surface-2); opacity: 0.7; }
+.fx-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.fx-line.before { stroke: var(--text-3); stroke-width: 1.5; }
+.fx-dot { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
+.fx-row { display: flex; align-items: center; gap: 12px; padding: 11px 16px; }
+.list.card > .fx-row + .fx-row::before { left: 44px; }
+.fx-key { flex: none; width: 16px; height: 4px; border-radius: 2px; background: var(--c); }
+
 /* ---------- forms ---------- */
 
 .form { display: flex; flex-direction: column; gap: 18px; padding: 8px 20px 40px; }

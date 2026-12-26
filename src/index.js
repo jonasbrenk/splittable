@@ -1,7 +1,7 @@
 // Worker entry: JSON API under /api/*. Everything else is served from static assets.
 import { Accounts } from './accounts.js';
 import { Group } from './group.js';
-import { rates, ratesInto, fillRates, retarget } from './rates.js';
+import { history, rates, ratesInto, fillRates, retarget } from './rates.js';
 import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
 import { entryMessages } from './notify.js';
@@ -128,6 +128,11 @@ async function api(request, env, ctx, path) {
     if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'Altes Passwort falsch');
     return json({ ok: true }, { headers });
+  }
+  if (path === '/api/rates/history' && method === 'GET') {
+    const r = await history(request, ctx);
+    if (!r) throw new HttpError(400, 'Ungültig');
+    return json(r, { headers });
   }
   if (path === '/api/me' && method === 'GET') return json({ user: s.user }, { headers });
   if (path === '/api/me' && method === 'PATCH') {
