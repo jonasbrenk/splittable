@@ -16,6 +16,8 @@ const BOTTOM = 22;
 const LEFT = 48;
 const RIGHT = W - 16;
 
+let picked = null; // the day chosen in the plot (null: today); kept until the page is left
+
 const today = () => new Date().toLocaleDateString('sv-SE');
 const time = (d) => Date.parse(`${d}T00:00:00Z`);
 const day = (d, opts = { day: 'numeric', month: 'short' }) =>
@@ -135,6 +137,7 @@ export default {
     const g = store.group(params.id);
     const body = root.querySelector('.fx-body');
     if (!g || !foreignCurrencies(g).length) return;
+    const page = location.pathname;
     let gone = false;
 
     const wire = (d) => {
@@ -143,10 +146,12 @@ export default {
       const s = scale(d);
       const last = d.days.length - 1;
       let index = last;
+      let before = null; // the day chosen before this touch
       const show = (i) => {
         index = Math.max(0, Math.min(last, i));
         const date = d.days[index];
         const now = index === last;
+        picked = now ? null : date;
         body.querySelector('[data-day]').textContent = now ? 'Heute' : day(date, { weekday: 'short', day: 'numeric', month: 'long' });
         const cross = body.querySelector('[data-cross]');
         cross.setAttribute('visibility', now ? 'hidden' : 'visible');
@@ -167,16 +172,24 @@ export default {
         const px = ((e.clientX - r.left) / r.width) * W;
         show(d.days.reduce((best, date, i) => (Math.abs(s.x(date) - px) < Math.abs(s.x(d.days[best]) - px) ? i : best), 0));
       };
-      const end = () => show(last);
-      box.addEventListener('pointerdown', move);
-      box.addEventListener('pointermove', move);
-      for (const t of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(t, (e) => (t !== 'pointerup' || e.pointerType !== 'mouse') && end());
-      box.addEventListener('blur', end);
+      box.addEventListener('pointerdown', (e) => {
+        if (e.button || !e.isPrimary) return;
+        before = index;
+        box.setPointerCapture(e.pointerId);
+        move(e);
+      });
+      box.addEventListener('pointermove', (e) => before !== null && e.isPrimary && move(e));
+      box.addEventListener('pointerup', () => (before = null)); // the day stays
+      box.addEventListener('pointercancel', () => {
+        if (before !== null) show(before); // it became a scroll
+        before = null;
+      });
       box.addEventListener('keydown', (e) => {
         const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
         if (by) show(index + by);
       });
-      show(last);
+      const i = picked ? d.days.indexOf(picked) : -1;
+      show(i < 0 ? last : i);
     };
     const draw = (failed) => {
       const d = data(g);
@@ -190,6 +203,9 @@ export default {
       (fresh) => !gone && (fresh || !d.days.length) && draw(true),
       () => !gone && !d.days.length && draw(true),
     );
-    return () => (gone = true);
+    return () => {
+      gone = true;
+      if (location.pathname !== page) picked = null; // left (not just drawn again)
+    };
   },
 };
