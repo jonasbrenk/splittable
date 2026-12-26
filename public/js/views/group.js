@@ -17,7 +17,7 @@ import { illustration } from '../ui/illustrations.js';
 
 let statsMine = false;
 
-const SEARCH_FROM = 8; // entries; fewer are seen at a glance
+const SEARCH_FROM = 15; // entries; fewer are seen at a glance
 let search = { gid: null, text: '', typing: false }; // kept across live re-renders and while an entry is open
 
 export const notFound = html`
