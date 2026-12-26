@@ -1255,6 +1255,10 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .btn:disabled { opacity: 0.4; }
 .join .form-error { text-align: center; }
 .join .list.card { margin: 28px 0 0; }
+.joined-tile { position: relative; }
+.joined-tile .tile { display: grid; }
+.joined-check { position: absolute; right: -10px; bottom: -10px; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 4px solid var(--bg); background: var(--accent); color: var(--on-accent); animation: pop 0.45s var(--spring) 0.1s backwards; }
+.joined-check .i { width: 20px; height: 20px; stroke-width: 3; }
 .welcome-links { display: grid; justify-items: center; gap: 4px; margin-top: 16px; }
 .welcome-links .link { padding: 10px 16px; }
 .welcome-links .quiet { color: var(--text-2); }

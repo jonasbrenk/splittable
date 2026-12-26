@@ -139,7 +139,7 @@ export default {
         if (register) await store.register(name, email, password, remember);
         else await store.login(email, password, remember);
         if (token) sessionStorage.setItem('sf-joining', token); // "Beitreten" was tapped already (join.js)
-        navigate(new URLSearchParams(location.search).get('weiter') ?? '/', { replace: true, dir: 'down' });
+        navigate(new URLSearchParams(location.search).get('weiter') ?? '/', { replace: true, dir: token ? 'forward' : 'down', top: true });
       } catch (err) {
         show(err.status ? err.message : 'Keine Verbindung');
         button.disabled = false;
