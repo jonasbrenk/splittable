@@ -1199,7 +1199,10 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .welcome-top { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .welcome-icon { border-radius: 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15); }
 .welcome-top h1 { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; text-align: center; }
-.welcome-from { margin: -6px 0 0; text-wrap: balance; color: var(--text-2); text-align: center; }
+.welcome-intro { margin-bottom: 8px; }
+.welcome-intro .btn { width: 100%; margin: 36px 0 0; }
+.welcome-top + .welcome-from:not(.welcome-intro *) { margin-top: -20px; } /* closer than the page's gap */
+.welcome-from { margin: 8px 0 0; text-wrap: balance; color: var(--text-2); text-align: center; }
 .welcome-from b { color: var(--text); font-weight: 600; }
 .welcome-seg { margin: 0; }
 .stack { display: flex; flex-direction: column; gap: 10px; }

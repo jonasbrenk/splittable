@@ -35,17 +35,20 @@ async function load(root, { params }) {
     }
     if (p.member) return navigate(`/g/${p.id}`, { replace: true });
     const free = p.members.filter((m) => !m.claimed);
+    // Came through "Beitreten" on the invitation, and there is nobody to pick: straight in.
+    const joining = sessionStorage.getItem('sf-joining') === params.token;
+    sessionStorage.removeItem('sf-joining');
     body.innerHTML = html`
       <div class="join-head">
         ${groupTile(p, 'xl')}
         <h1>${p.name}</h1>
       </div>
       ${appHint(location.origin + location.pathname)}
-      <h3 class="section-head">Wer bist du?</h3>
+      ${free.length ? html`<h3 class="section-head">Wer bist du? Tippe auf deinen Namen</h3>
       <ul class="list card">
         ${free.map((m) => html`<li><button class="row" data-member="${m.id}">${avatar(m)}<span class="row-main row-title">${m.name}</span>${icon('chevron', 'row-chevron')}</button></li>`)}
-        <li><button class="row accent-text" data-new><span class="av add">${icon('plus')}</span><span class="row-main row-title">Ich bin neu dabei</span></button></li>
-      </ul>
+        <li><button class="row accent-text" data-new><span class="av add">${icon('plus')}</span><span class="row-main row-title">Ich stehe nicht in der Liste</span></button></li>
+      </ul>` : html`<button class="btn primary block" data-new>Beitreten</button>`}
       <p class="form-error" hidden></p>`;
     wireAppHint(body);
     const error = body.querySelector('.form-error');
@@ -60,5 +63,6 @@ async function load(root, { params }) {
     };
     body.querySelectorAll('[data-member]').forEach((b) => b.addEventListener('click', () => join({ memberId: b.dataset.member })));
     body.querySelector('[data-new]').addEventListener('click', () => join({ name: store.user().name }));
+    if (joining && !free.length) join({ name: store.user().name });
   }
 }
