@@ -93,7 +93,7 @@ export default {
     const on = (sel, fn) => root.querySelector(sel)?.addEventListener('click', fn);
     on('[data-install]', openInstall);
     on('[data-delete-account]', deleteSheet);
-    on('[data-share-app]', (e) => busy(e.currentTarget, () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin })));
+    on('[data-share-app]', (e) => busy(e.currentTarget, () => shareLink({ url: location.origin })));
     on('[data-update]', (e) => {
       const title = e.currentTarget.querySelector('.row-title');
       busy(e.currentTarget, async () => {

@@ -85,7 +85,7 @@ function addSheet(g, m = null) {
 /** Shares an invite link: the one kept ready, else a new one. */
 async function shareInvite(g) {
   const share = async (url) => {
-    if (await shareLink({ title: g.name, text: `Komm in die Gruppe „${g.name}“ auf Splittable:`, url })) store.inviteUsed(g.id);
+    if (await shareLink({ url })) store.inviteUsed(g.id);
   };
   const ready = store.inviteLink(g.id);
   if (ready) return share(ready);
