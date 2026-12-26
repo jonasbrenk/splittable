@@ -33,14 +33,14 @@ const joined = (g) => html`
   <p class="welcome-from" role="status">Du bist der Gruppe <b>${g.name}</b> beigetreten</p>
   <button class="btn primary block" data-open>Zur Gruppe</button>`;
 
-const failed = (text) => html`
+const failed = (text, again) => html`
   <div class="welcome-top"><img class="welcome-icon" src="/icons/icon-192.png" alt="" width="84" height="84"><h1>Splittable</h1></div>
   <p class="welcome-from">${text}</p>
-  <a class="btn primary block" href="/" data-back="/">Zu meinen Gruppen</a>`;
+  ${again ? html`<button class="btn primary block" data-again>Erneut versuchen</button><div class="welcome-links">${later}</div>` : html`<a class="btn primary block" href="/" data-back="/">Zu meinen Gruppen</a>`}`;
 
 export default {
   kind: 'sheet',
-  render: () => html`<div class="screen welcome join"><div class="welcome-intro"><div class="spinner"></div></div></div>`,
+  render: () => html`<div class="screen welcome join"><div class="welcome-intro"><div class="spinner late"></div></div></div>`,
   mount(root, ctx) {
     load(root.querySelector('.welcome-intro'), ctx.params.token);
   },
@@ -49,7 +49,6 @@ export default {
 async function load(box, token) {
   // Tapped "Beitreten" already, before signing in (welcome.js)?
   const joining = sessionStorage.getItem('sf-joining') === token;
-  sessionStorage.removeItem('sf-joining');
 
   const show = (content) => {
     box.innerHTML = content;
@@ -60,8 +59,12 @@ async function load(box, token) {
   try {
     p = await store.preview(token);
   } catch (err) {
-    return show(failed(err.status ? 'Diese Einladung ist ungültig oder schon benutzt' : 'Keine Verbindung'));
+    if (err.status === 404) return show(failed('Diese Einladung ist ungültig oder schon benutzt'));
+    show(failed('Keine Verbindung', true));
+    box.querySelector('[data-again]').addEventListener('click', (e) => busy(e.currentTarget, () => load(box, token)));
+    return;
   }
+  sessionStorage.removeItem('sf-joining');
   if (p.member) return navigate(`/g/${p.id}`, { replace: true });
   const free = p.members.filter((m) => !m.claimed);
 

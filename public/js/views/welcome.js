@@ -33,6 +33,7 @@ const intro = {
     const next = new URLSearchParams({ weiter: query.get('weiter'), neu: store.loginEmail() ? '0' : '1' });
     return html`
       <div class="screen welcome">
+        <div class="spinner late"></div>
         <div class="welcome-intro" hidden>
           <div class="welcome-top"></div>
           <p class="welcome-from"></p>
@@ -56,7 +57,10 @@ const intro = {
         a.textContent = 'Zu Splittable';
         a.setAttribute('href', '/willkommen');
       })
-      .finally(() => (box.hidden = false));
+      .finally(() => {
+        root.querySelector('.spinner')?.remove();
+        box.hidden = false;
+      });
     wireAppHint(root);
   },
 };

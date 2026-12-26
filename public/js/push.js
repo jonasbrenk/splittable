@@ -1,5 +1,6 @@
 // Push notifications on this device (iPhone: only in the installed app, iOS 16.4+). The server keeps one
 // subscription per device and account (src/accounts.js); what is sent is decided there (src/notify.js).
+import { within as limit } from './core/within.js';
 import { api } from './api.js';
 import { navigate } from './router.js';
 
@@ -17,7 +18,7 @@ const WAIT = 10_000; // bad network: give up after this, so the switch never han
 const send = (sub) => api('/push', { method: 'POST', body: sub.toJSON(), timeout: WAIT });
 
 /** `promise`, or a TypeError (like offline) after `ms`. */
-const within = (promise, ms = WAIT) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new TypeError('timeout')), ms))]);
+const within = (promise, ms = WAIT) => limit(promise, ms);
 
 /** On for this device and account: allowed, and subscribed. */
 export async function pushEnabled() {

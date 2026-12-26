@@ -84,7 +84,7 @@ installBanner();
 
 
 registerUpdates();
-await store.init();
+await store.init().catch((err) => console.error(err)); // the app starts all the same
 startPush();
 let account = store.user()?.id;
 if (account) claimPush();

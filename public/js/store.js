@@ -22,6 +22,8 @@ let syncing = null;
 let saving = Promise.resolve();
 let online = navigator.onLine;
 
+const ANSWER = 8000; // ms to wait where the page shows nothing else meanwhile
+
 const now = () => new Date().toISOString();
 
 function changed() {
@@ -256,7 +258,8 @@ async function signedOut() {
   changed();
 }
 
-function signedIn(u, keep) {
+async function signedIn(u, keep) {
+  if (db.unread()) await db.clear().catch(() => {}); // never mixed with what an account before left there
   user = u;
   remember = keep;
   changed();
@@ -323,7 +326,7 @@ export const store = {
     if (!user && !loggingOut()) {
       // A session cookie may exist without local data (e.g. after reinstalling).
       try {
-        user = (await api('/me')).user;
+        user = (await api('/me', { timeout: ANSWER })).user;
       } catch {
         /* not signed in or offline */
       }
@@ -466,9 +469,9 @@ export const store = {
     }
     store.invite(gid).catch(() => {});
   },
-  preview: (token) => api(`/join/${token}`),
+  preview: (token) => api(`/join/${token}`, { timeout: ANSWER }),
   /** Who invites to what ({ name, emoji, color, from }), also signed out. */
-  teaser: (token) => api(`/invitation/${token}`),
+  teaser: (token) => api(`/invitation/${token}`, { timeout: ANSWER }),
 
   // ---- invitations by e-mail ----
   invitations: () => invitations,
