@@ -467,6 +467,8 @@ export const store = {
     store.invite(gid).catch(() => {});
   },
   preview: (token) => api(`/join/${token}`),
+  /** Who invites to what ({ name, emoji, color, from }), also signed out. */
+  teaser: (token) => api(`/invitation/${token}`),
 
   // ---- invitations by e-mail ----
   invitations: () => invitations,

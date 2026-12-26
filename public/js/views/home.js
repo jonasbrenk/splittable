@@ -5,6 +5,7 @@ import { groupTile, owed, shortName } from '../ui/bits.js';
 import { toast, toastError } from '../ui/toast.js';
 import { formatMoney } from '../core/money.js';
 import { balances, transfers } from '../core/balances.js';
+import { norm } from '../core/search.js';
 import { store } from '../store.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
@@ -33,7 +34,6 @@ function addMenu() {
 
 let query = ''; // kept across live re-renders
 
-const norm = (s) => s.toLocaleLowerCase('de').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const matches = (g) => !query || norm(g.name).includes(norm(query));
 
 function myBalance(g) {

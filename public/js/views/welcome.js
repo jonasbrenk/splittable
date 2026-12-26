@@ -4,19 +4,27 @@ import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { store } from '../store.js';
 import { navigate } from '../router.js';
+import { inviteToken } from '../core/invite.js';
+import { groupTile } from '../ui/bits.js';
 import { appHint, wireAppHint } from '../ui/app-hint.js';
+
+/** The invitation someone came with, or null. */
+const invitation = (query) => inviteToken(query.get('weiter'));
+
+/** New here is who has an invitation and never signed in on this device. */
+const startsNew = (query) => (query.has('neu') ? query.get('neu') === '1' : !!invitation(query) && !store.loginEmail());
 
 export default {
   kind: 'sheet',
   render({ query }) {
-    const register = query.get('neu') === '1';
+    const register = startsNew(query);
     return html`
       <div class="screen welcome ${register ? 'is-register' : ''}">
         <div class="welcome-top">
           <img class="welcome-icon" src="/icons/icon-192.png" alt="" width="84" height="84">
           <h1>Splittable</h1>
         </div>
-        ${(query.get('weiter') ?? '').startsWith('/einladung/') ? appHint(location.origin + query.get('weiter')) : ''}
+        ${invitation(query) ? appHint(location.origin + query.get('weiter')) : ''}
         <div class="segmented welcome-seg" role="tablist" style="--n:2;--i:${register ? 1 : 0}">
           <span class="segmented-thumb"></span>
           <button type="button" role="tab" aria-selected="${register ? 'false' : 'true'}" data-mode="login">Anmelden</button>
@@ -40,7 +48,16 @@ export default {
     const error = root.querySelector('.form-error');
     const button = form.querySelector('button[type=submit]');
     const field = (n) => form.elements.namedItem(n);
-    let register = query.get('neu') === '1';
+    let register = startsNew(query);
+
+    const token = invitation(query);
+    if (token) {
+      const top = root.querySelector('.welcome-top');
+      store.teaser(token).then(
+        (t) => (top.innerHTML = html`${groupTile(t, 'xl')}<h1>${t.name}</h1><p class="welcome-from">${t.from ? html`<b>${t.from}</b> lädt dich auf Splittable ein` : 'Du bist auf Splittable eingeladen'}</p>`),
+        (err) => err.status === 404 && top.insertAdjacentHTML('beforeend', html`<p class="welcome-from">Diese Einladung ist ungültig oder schon benutzt</p>`),
+      );
+    }
 
     const setMode = (r) => {
       register = r;
@@ -53,6 +70,7 @@ export default {
       error.hidden = true;
       const q = new URLSearchParams(location.search);
       if (r) q.set('neu', '1');
+      else if (token) q.set('neu', '0');
       else q.delete('neu');
       history.replaceState(history.state, '', `/willkommen${q.size ? `?${q}` : ''}`);
     };

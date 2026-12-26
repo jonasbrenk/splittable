@@ -113,6 +113,15 @@ async function api(request, env, ctx, path) {
     return json({ ok: true }, { headers: { 'set-cookie': sessionCookie('', { clear: true }) } });
   }
 
+  // Who invites to what, for the sign-in page behind an invitation link.
+  const invited = path.match(/^\/api\/invitation\/([a-z0-9]{6,32})\.([A-Za-z0-9_-]{10,40})$/);
+  if (invited && method === 'GET') {
+    const [, gid, secret] = invited;
+    const t = (await accounts(env).allowTeaser(ip, gid)) && (await group(env, gid).teaser(secret));
+    if (!t) throw new HttpError(404, 'Link ungültig oder schon benutzt');
+    return json(t);
+  }
+
   const s = await requireUser(request, env);
   const headers = s.refresh && s.remember ? { 'set-cookie': sessionCookie(s.token) } : {};
   const uid = s.user.id;

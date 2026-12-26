@@ -56,6 +56,24 @@ export function splitShares(amount, split, seed = '') {
   return allocate(amount, entries, seed) ?? {};
 }
 
+/**
+ * Who `me` lately split equally among when not with everyone: up to `max` different lists of member ids, latest first.
+ * `active`: ids of the members to choose from; there must be more than two.
+ */
+export function recentGroups(expenses, me, active, max = 3) {
+  if (active.length < 3) return [];
+  const found = new Map();
+  for (const e of [...expenses].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))) {
+    if (e.type !== 'expense' || e.deleted || e.createdBy !== me || e.split?.mode !== 'equal') continue;
+    const ids = Object.keys(e.split.values).filter((id) => e.split.values[id] > 0);
+    if (ids.length === active.length || !ids.every((id) => active.includes(id))) continue;
+    const key = [...ids].sort().join();
+    if (!found.has(key)) found.set(key, active.filter((id) => ids.includes(id)));
+    if (found.size === max) break;
+  }
+  return [...found.values()];
+}
+
 /** Convert shares to another total (e.g. base currency), keeping proportions. */
 export function rescale(shares, total, seed = '') {
   return allocate(total, Object.entries(shares), seed) ?? {};

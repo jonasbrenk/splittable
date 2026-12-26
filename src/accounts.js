@@ -7,7 +7,7 @@ import { deliver } from './notify.js';
 
 const DAY = 86_400_000;
 const SESSION_DAYS = 365;
-const LIMITS = { login: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY] };
+const LIMITS = { login: [10, 15 * 60_000], register: [20, 60 * 60_000], invite: [30, DAY], teaser: [60, 15 * 60_000] };
 const MAX_PENDING = 30; // open invitations per e-mail address
 const INVITE_DAYS = 90; // open invitations by e-mail; as in group.js
 const secretOf = (token) => token.slice(token.indexOf('.') + 1);
@@ -24,6 +24,7 @@ export class Accounts extends DurableObject {
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS sessions_seen ON sessions(seen);
       CREATE TABLE IF NOT EXISTS memberships (user_id TEXT NOT NULL, group_id TEXT NOT NULL, joined INTEGER NOT NULL, PRIMARY KEY (user_id, group_id));
+      CREATE INDEX IF NOT EXISTS memberships_group ON memberships(group_id);
       -- Groups someone was in: they still hold the account's link, which goes when the account is deleted.
       CREATE TABLE IF NOT EXISTS former (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
       CREATE TABLE IF NOT EXISTS attempts (key TEXT NOT NULL, at INTEGER NOT NULL);
@@ -183,6 +184,11 @@ export class Accounts extends DurableObject {
       this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
       this.sql.exec('DELETE FROM users WHERE id = ?', userId);
     });
+  }
+
+  /** May this connection look at an invitation to the group? Not to one that does not exist: asking would create it. */
+  allowTeaser(ip, groupId) {
+    return this.#allow('teaser', [ip]) && this.sql.exec('SELECT 1 FROM memberships WHERE group_id = ? LIMIT 1', groupId).toArray().length > 0;
   }
 
   addMembership(userId, groupId) {

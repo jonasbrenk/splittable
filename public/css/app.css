@@ -966,6 +966,10 @@ button, a, input, label, select, textarea { touch-action: manipulation; }
 
 .split-modes { --n: 4; margin: 0 16px 10px; }
 .split-modes > button { padding: 8px 0; font-size: 16px; font-weight: 650; }
+.split-recent { display: flex; gap: 8px; margin: 0 16px 6px; overflow-x: auto; scrollbar-width: none; }
+.split-recent::-webkit-scrollbar { display: none; }
+.split-recent .chip { flex: none; }
+.split-recent .chip.on { background: var(--accent-soft); color: var(--accent); }
 .split-row { min-height: 62px; }
 .split-share { color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; }
 .tick { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--text-3); color: transparent; transition: background 0.2s, border-color 0.2s, transform 0.3s var(--spring); }
@@ -1095,6 +1099,8 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .search input::placeholder { color: var(--text-2); }
 .search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .home .search { margin: 4px 16px 14px; }
+.g-body > .search { margin: 14px 16px 4px; }
+.g-body.searching { min-height: 100dvh; } /* room to keep the field below the bar, however few hits */
 .search-clear { flex: none; display: none; place-items: center; width: 22px; height: 22px; margin-right: -2px; border-radius: 50%; background: var(--neg); color: #fff; }
 .search-clear .i { width: 13px; height: 13px; stroke-width: 3; }
 .search:has(input:not(:placeholder-shown)) .search-clear { display: grid; }
@@ -1192,7 +1198,9 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .welcome { min-height: 100dvh; display: flex; flex-direction: column; padding: calc(var(--safe-t) + 12vh) 20px calc(var(--safe-b) + 32px); gap: 28px; }
 .welcome-top { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .welcome-icon { border-radius: 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15); }
-.welcome-top h1 { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; }
+.welcome-top h1 { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; text-align: center; }
+.welcome-from { margin: -6px 0 0; text-wrap: balance; color: var(--text-2); text-align: center; }
+.welcome-from b { color: var(--text); font-weight: 600; }
 .welcome-seg { margin: 0; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .welcome-form { display: flex; flex-direction: column; }

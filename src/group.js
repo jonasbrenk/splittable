@@ -234,8 +234,8 @@ export class Group extends DurableObject {
   }
 
   /**
-   * Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. `events`: new
-   * expenses and payments, with the accounts of the other members they concern (to notify). `access`: accounts
+   * Applies ops in order. Already-applied ids are skipped; invalid ops are rejected individually. `events`: entries
+   * added, changed, deleted or restored, with the accounts of the other members they concern (to notify). `access`: accounts
    * removed from the group or back in it ({ userId: true | false }). `revoked`: secrets of
    * invitations by e-mail that ended because someone was removed.
    */
@@ -244,7 +244,7 @@ export class Group extends DurableObject {
     const me = d && this.#memberOf(userId, d.g);
     if (!me) return { error: 'forbidden' };
     const rejected = [];
-    const added = [];
+    const touched = new Map(); // entry id → the entry before these ops (null: new)
     const before = this.#access(d.g);
     let changed = false;
     let revoked = [];
@@ -271,9 +271,10 @@ export class Group extends DurableObject {
           if (op.patch?.photo !== undefined || op.input?.photo !== undefined) photos = true;
           if (op.patch && 'photo' in op.patch) op.patch = { ...op.patch, photo: this.#storePhotos(d.g.id, op.patch.photo) };
           if (op.input && op.input.photo) op.input = { ...op.input, photo: this.#storePhotos(d.g.id, op.input.photo) };
-          const isNew = (op.type === 'expense.save' || op.type === 'payment.add') && !d.g.expenses.some((e) => e.id === op.input?.id);
+          const entryId = { 'expense.save': op.input?.id, 'payment.add': op.input?.id, 'expense.delete': op.expenseId }[op.type];
+          const old = entryId && d.g.expenses.find((e) => e.id === entryId);
           apply(trial, op, me, true); // strict: every rate set (index.js puts them in)
-          if (isNew) added.push(op.input.id);
+          if (entryId && !touched.has(entryId)) touched.set(entryId, old ?? null);
           d.g = trial;
           changed = true;
           this.sql.exec('INSERT INTO ops VALUES (?, ?)', op.id, now.getTime());
@@ -291,19 +292,28 @@ export class Group extends DurableObject {
       const removed = Object.keys(access).filter((id) => !access[id]);
       if (removed.length) revoked = this.#voidInvites(removed);
     });
-    return { group: this.#view(d.g, d.version, me), rejected, access, revoked, events: added.map((id) => this.#event(d.g, id, me)).filter(Boolean) };
+    return { group: this.#view(d.g, d.version, me), rejected, access, revoked, events: [...touched].map(([id, old]) => this.#event(d.g, id, old, me)).filter(Boolean) };
   }
 
-  /** Whom a new entry concerns, besides who entered it: { entry, users: [{ memberId, userId }] }. */
-  #event(g, id, me) {
+  /**
+   * What happened to an entry (`old`: before, null when new) and whom it concerns, before or now, besides who did it:
+   * { kind: 'add' | 'edit' | 'delete' | 'restore', entry, old, users: [{ memberId, userId }] }. Null when nobody's money
+   * changed (title, note, photo …).
+   */
+  #event(g, id, old, me) {
     const entry = g.expenses.find((e) => e.id === id);
     if (!entry) return null;
-    const members = new Set([entry.paidBy, ...Object.keys(entry.shares)]);
-    if (entry.type === 'expense') for (const [m, v] of Object.entries(entry.split?.values ?? {})) if (!(v > 0)) members.delete(m);
+    const [was, is] = [!!old && !old.deleted, !entry.deleted];
+    const kind = was && is ? 'edit' : is ? (old ? 'restore' : 'add') : was ? 'delete' : null;
+    if (!kind) return null;
+    const people = (e) => (e.type === 'expense' ? Object.keys(e.shares).filter((m) => !(e.split?.values?.[m] === 0)) : Object.keys(e.shares));
+    const money = (e) => JSON.stringify([e.amount, e.currency, e.paidBy, e.split?.mode, Object.entries(e.split?.values ?? {}).filter(([, v]) => v > 0).sort()]);
+    if (kind === 'edit' && money(old) === money(entry)) return null;
+    const members = new Set([entry, ...(kind === 'edit' ? [old] : [])].flatMap((e) => [e.paidBy, ...people(e)]));
     members.delete(me);
     for (const m of g.members) if (m.archived) members.delete(m.id);
     const users = [...members].map((memberId) => ({ memberId, userId: this.#userOf(memberId) })).filter((u) => u.userId);
-    return users.length ? { entry, users } : null;
+    return users.length ? { kind, entry, old, users } : null;
   }
 
   /** Deletes the group for everyone: only who made it. 'forbidden' if not a member, 'owner' if someone else. */
@@ -398,6 +408,16 @@ export class Group extends DurableObject {
     const r = this.sql.exec('SELECT email, at FROM invites WHERE secret = ?', secret).toArray()[0];
     if (r?.email && !(this.env.EMAIL_INVITES ?? EMAIL_INVITES)) return false; // sent before they were switched off
     return !!r && !(r.email && r.at < Date.now() - INVITE_DAYS * 86_400_000);
+  }
+
+  /** What anyone with a good link sees, also signed out: the group and who invites, nothing else. */
+  async teaser(secret) {
+    await this.#report();
+    const d = this.#load();
+    if (!d || !this.#checkInvite(secret)) return null;
+    const by = this.sql.exec('SELECT by_user FROM invites WHERE secret = ?', secret).toArray()[0]?.by_user;
+    const from = by && d.g.members.find((m) => m.id === this.#linkOf(by))?.name;
+    return { name: d.g.name, emoji: d.g.emoji, color: d.g.color, from: from || null };
   }
 
   /** What someone invited sees before joining (it does not use up the invitation). Members see it with any link. */

@@ -3,26 +3,36 @@ import { formatMoney } from '../public/js/core/money.js';
 import { send, vapidAuth } from './push.js';
 
 /**
- * The messages for new entries (events from Group.ops): to each member concerned, in their own words.
+ * The messages for entries added, changed, deleted or restored (events from Group.ops): to each member concerned, in their own words.
  * `g`: the group as returned to the one who made the change (`g.me` is them).
  */
 export function entryMessages(g, events) {
   const name = (id) => g.members.find((m) => m.id === id)?.name ?? '';
   const out = [];
-  for (const { entry: e, users } of events) {
+  for (const { kind, entry: e, old, users } of events) {
     const amount = formatMoney(e.amount, e.currency);
     for (const { memberId, userId } of users) {
       let body;
-      if (e.type === 'expense') body = `${name(g.me)} hat „${e.title}“ hinzugefügt · ${amount}`;
+      if (kind !== 'add') body = changeText(name(g.me), kind, e, old);
+      else if (e.type === 'expense') body = `${name(g.me)} hat „${e.title}“ hinzugefügt · ${amount}`;
       else {
         const to = Object.keys(e.shares)[0];
         if (memberId === to) body = `${name(e.paidBy)} hat dir ${amount} gezahlt`;
         else body = `${name(g.me)} hat deine Zahlung über ${amount} eingetragen`;
       }
-      out.push({ userId, message: { title: g.name, body, url: `/g/${g.id}`, tag: `e-${e.id}` } });
+      out.push({ userId, message: { title: g.name, body, url: kind === 'add' ? `/g/${g.id}` : `/g/${g.id}/a/${e.id}`, tag: `e-${e.id}` } });
     }
   }
   return out;
+}
+
+/** "Ben hat „Hostel“ geändert · 20,00 € → 200,00 €" */
+function changeText(who, kind, e, old) {
+  const what = e.type === 'expense' ? `„${e.title}“` : 'eine Zahlung';
+  const amount = formatMoney(e.amount, e.currency);
+  const before = kind === 'edit' ? formatMoney(old.amount, old.currency) : amount;
+  const verb = { edit: 'geändert', delete: 'gelöscht', restore: 'wiederhergestellt' }[kind];
+  return `${who} hat ${what} ${verb} · ${before === amount ? amount : `${before} → ${amount}`}`;
 }
 
 /**

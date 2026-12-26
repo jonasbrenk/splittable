@@ -60,7 +60,7 @@ async function worker(other = null) {
     env = { EMAIL_KEY: 'test', EMAIL_INVITES: true };
     const ns = (Cls) => {
       const all = new Map();
-      return { idFromName: (n) => n, get: (id) => all.get(id) ?? all.set(id, new Cls({ storage: storage() }, env)).get(id) };
+      return { all, idFromName: (n) => n, get: (id) => all.get(id) ?? all.set(id, new Cls({ storage: storage() }, env)).get(id) };
     };
     env.ACCOUNTS = ns(Accounts);
     env.GROUPS = ns(Group);
@@ -712,4 +712,54 @@ test('worker: rates of many days: only what was asked for, today by the newest t
   } finally {
     Object.assign(globalThis, saved);
   }
+});
+
+test('worker: an invitation shows group and inviter signed out, as long as the link is good', async () => {
+  const gid = 'grptrio010';
+  const { a, link, newLink } = await trio(gid);
+  const out = await worker(a);
+  const see = (l) => out('GET', `/api/invitation/${l}`);
+  assert.deepEqual((await see(link)).data, { name: 'T', emoji: 'x', color: 'ocean', from: 'Anna' });
+  assert.equal((await see(`${gid}.falschfalschfalsch`)).status, 404);
+  const groups = a.env.GROUPS.all.size;
+  assert.equal((await see('gibtesnicht.falschfalschfalsch')).status, 404);
+  assert.equal(a.env.GROUPS.all.size, groups); // asking does not create one
+  assert.equal((await out('GET', `/api/join/${link}`)).status, 401); // members' names only signed in
+  await out('POST', '/api/auth/register', { name: 'Dora', email: 'd@x.de', password: 'tester-passwort' });
+  assert.equal((await out('POST', `/api/join/${link}`, { name: 'Dora', newId: 'dora000001' })).status, 200);
+  assert.equal((await see(link)).status, 404); // used
+  const next = await newLink();
+  for (let i = 0; i < 56; i++) await see(next);
+  assert.equal((await see(next)).status, 404); // too many
+});
+
+test('worker: messages about entries changed, deleted, restored: to whom it concerns, only when money changed', async () => {
+  const gid = 'grptrio011';
+  const { a, b } = await trio(gid);
+  const sent = [];
+  a.env.ACCOUNTS.get('global').notify = async (origin, g, items) => void sent.push(...items);
+  const all = { anna000001: 1, benb000001: 1, cemc000001: 1 };
+  let n = 0;
+  const run = async (call, ...list) => {
+    sent.length = 0;
+    const r = await call('POST', `/api/groups/${gid}/ops`, { ops: list.map((o) => ({ id: `opmsg000${++n}`, at: new Date().toISOString(), ...o })) });
+    assert.deepEqual(r.data.rejected, []);
+    await call.settled();
+    return sent.map((i) => i.message.body);
+  };
+  const save = (more) => ({ type: 'expense.save', ccy: 'EUR', input: { id: 'exmsg00001', title: 'Hostel', category: 'stay', amount: 2000, currency: 'EUR', date: '2026-12-01', paidBy: 'anna000001', split: { mode: 'equal', values: all }, ...more } });
+  const del = (deleted) => ({ type: 'expense.delete', expenseId: 'exmsg00001', deleted });
+  const twice = (s) => [s, s].map((x) => x.replaceAll('_', '\u00a0'));
+
+  assert.deepEqual(await run(a, save({})), twice('Anna hat „Hostel“ hinzugefügt · 20,00_€'));
+  assert.deepEqual(await run(b, save({ amount: 20000 })), twice('Ben hat „Hostel“ geändert · 20,00_€ → 200,00_€'));
+  assert.equal(sent[0].message.url, `/g/${gid}/a/exmsg00001`);
+  assert.deepEqual(await run(b, save({ amount: 20000, title: 'Hostel Lima', note: 'x' })), []);
+  // Taken out of the split: still told.
+  assert.deepEqual(await run(a, save({ amount: 20000, split: { mode: 'equal', values: { ...all, cemc000001: 0 } } })), twice('Anna hat „Hostel“ geändert · 200,00_€'));
+  assert.deepEqual(await run(a, del(true)), ['Anna hat „Hostel“ gelöscht · 200,00\u00a0€']); // Ben only
+  assert.deepEqual(await run(a, del(false)), ['Anna hat „Hostel“ wiederhergestellt · 200,00\u00a0€']);
+  // Undone within one go: nothing happened.
+  assert.deepEqual(await run(a, del(true), del(false)), []);
+  assert.deepEqual(await run(a, { type: 'payment.add', ccy: 'EUR', input: { id: 'paymsg0001', from: 'anna000001', to: 'benb000001', amount: 500, currency: 'EUR', date: '2026-12-02' } }, { type: 'expense.delete', expenseId: 'paymsg0001', deleted: true }), []);
 });

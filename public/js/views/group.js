@@ -6,6 +6,7 @@ import { formatMoney } from '../core/money.js';
 import { settleAttrs, wireSettle } from '../ui/settle.js';
 import { balances, ownEffect, transfers as groupTransfers, live, stats } from '../core/balances.js';
 import { CATEGORIES } from '../core/categories.js';
+import { matcher } from '../core/search.js';
 import { store } from '../store.js';
 import { toast } from '../ui/toast.js';
 import { confirmDanger } from '../ui/confirm.js';
@@ -15,6 +16,9 @@ import { illustration } from '../ui/illustrations.js';
 
 
 let statsMine = false;
+
+const SEARCH_FROM = 8; // entries; fewer are seen at a glance
+let search = { gid: null, text: '', typing: false }; // kept across live re-renders and while an entry is open
 
 export const notFound = html`
   <div class="screen">
@@ -147,13 +151,79 @@ function expensesList(g, me) {
     if (days.at(-1)?.date !== e.date) days.push({ date: e.date, items: [] });
     days.at(-1).items.push(e);
   }
-  return html`${days.map(
+  const text = search.gid === g.id ? search.text : '';
+  const field = list.length < SEARCH_FROM && !text ? '' : html`
+    <label class="search">
+      ${icon('search')}
+      <input type="search" placeholder="Suchen" value="${text}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nach Titel, Person, Kategorie oder Betrag suchen">
+      <button type="button" class="search-clear" aria-label="Suche leeren">${icon('close')}</button>
+    </label>`;
+  return html`${field}${days.map(
     (d) => html`
       <section class="day">
         <h3 class="day-head">${dayLabel(d.date)}</h3>
         <ul class="list card">${d.items.map((e) => expenseRow(g, e, me, pending.has(e.id)))}</ul>
       </section>`,
-  )}`;
+  )}<p class="empty small no-hits" hidden>Nichts gefunden</p>`;
+}
+
+/** The search field above the entries: hides what does not fit, in place (so the keyboard stays open). */
+function wireSearch(root, g) {
+  const input = root.querySelector('.g-body .search input');
+  if (!input) return () => {};
+  if (search.gid !== g.id) search = { gid: g.id, text: '', typing: false };
+  const me = store.me(g.id);
+  const names = Object.fromEntries(g.members.map((m) => [m.id, m.id === me ? `Du ${m.name}` : m.name]));
+  const entries = new Map(g.expenses.map((e) => [e.id, e]));
+
+  let ended = false;
+
+  const filter = () => {
+    const fits = matcher(search.text, (id) => names[id] ?? '');
+    let hits = 0;
+    for (const day of root.querySelectorAll('.g-body .day')) {
+      let shown = 0;
+      for (const row of day.querySelectorAll('[data-id]')) {
+        row.hidden = !fits(entries.get(row.dataset.id));
+        if (!row.hidden) shown++;
+      }
+      day.hidden = !shown;
+      hits += shown;
+    }
+    root.querySelector('.no-hits').hidden = hits > 0;
+    root.querySelector('.g-body').classList.toggle('searching', !!search.text || search.typing);
+  };
+  // While searching the field sits right below the bar, so the hits have the whole screen.
+  const lift = () => {
+    const top = input.closest('.search').getBoundingClientRect().top - root.querySelector('.g-bar').getBoundingClientRect().bottom - 10;
+    if (top > 0) scrollBy({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+
+  if (search.typing) {
+    input.focus({ preventScroll: true }); // drawn again while typing
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+  filter();
+  input.addEventListener('focus', () => {
+    search.typing = true;
+    filter();
+    lift();
+  });
+  input.addEventListener('blur', () => {
+    if (ended) return; // drawn again: goes on in the new field
+    search.typing = false;
+    filter();
+  });
+  input.addEventListener('input', () => {
+    search.text = input.value.trim();
+    filter();
+  });
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
+  return () => {
+    ended = true;
+    if (!location.pathname.startsWith(`/g/${g.id}`)) search = { gid: null, text: '', typing: false };
+    else if (location.pathname !== `/g/${g.id}`) search.typing = false;
+  };
 }
 
 /* ---------- Salden ---------- */
@@ -318,6 +388,7 @@ export const groupView = {
     if (!g) return;
     countUp(root);
     wireSettle(root, g.id);
+    const endSearch = wireSearch(root, g);
 
     // Briefly highlight a just-saved row, and what others just added.
     const flash = sessionStorage.getItem('sf-flash');
@@ -444,6 +515,7 @@ export const groupView = {
     });
     return () => {
       unswipe();
+      endSearch();
       docEl.classList.remove('g-top');
       docEl.style.removeProperty('--over-top');
       removeEventListener('scroll', onScroll);

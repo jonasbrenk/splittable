@@ -3,7 +3,7 @@ import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, catTile, dayLabel, shortDate, shortName } from '../ui/bits.js';
 import { formatMoney, formatAmount, parseAmount, currencySymbol } from '../core/money.js';
-import { checkSplit, splitShares } from '../core/split.js';
+import { checkSplit, recentGroups, splitShares } from '../core/split.js';
 import { suggestCategory, category } from '../core/categories.js';
 import { getRate, latestRate } from '../core/rates.js';
 import { today } from '../core/expense.js';
@@ -78,6 +78,13 @@ function splitSheet(g, d, onChange) {
   const amount = parseAmount(d.amountText) ?? 0;
   const cur = d.currency;
   const nm = (m) => (m.id === me ? 'Du' : shortName(g, m.id));
+  const recent = recentGroups(g.expenses, me, g.members.filter((m) => !m.archived).map((m) => m.id));
+  const chosen = () => Object.keys(d.values.equal).filter((id) => d.values.equal[id] > 0);
+  const same = (ids) => ids.length === chosen().length && ids.every((id) => d.values.equal[id] > 0);
+  const label = (ids) => {
+    const names = [...ids].sort((a, b) => (b === me) - (a === me)).map((id) => (id === me ? 'Du' : shortName(g, id)));
+    return names.length > 3 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');
+  };
 
   const rowsFor = (mode) => {
     const v = d.values[mode];
@@ -97,6 +104,7 @@ function splitSheet(g, d, onChange) {
       <span class="segmented-thumb"></span>
       ${MODES.map(([m, label]) => html`<button data-mode="${m}" aria-selected="${m === d.mode}" aria-label="${MODE_TITLE[m]}">${label}</button>`)}
     </div>
+    ${recent.length ? html`<div class="split-recent">${recent.map((ids, i) => html`<button class="chip soft" data-recent="${i}">${label(ids)}</button>`)}</div>` : ''}
     <ul class="list split-list"></ul>
     <div class="split-foot"></div>`;
 
@@ -111,6 +119,7 @@ function splitSheet(g, d, onChange) {
       const seg = node.querySelector('.split-modes');
 
       const update = () => {
+        node.querySelectorAll('[data-recent]').forEach((b) => b.classList.toggle('on', same(recent[b.dataset.recent])));
         const v = d.values[d.mode];
         const check = checkSplit(amount, { mode: d.mode, values: v });
         let text;
@@ -135,6 +144,7 @@ function splitSheet(g, d, onChange) {
       };
 
       const renderList = () => {
+        node.querySelector('.split-recent')?.toggleAttribute('hidden', d.mode !== 'equal');
         list.innerHTML = html`${rowsFor(d.mode)}`;
         seg.style.setProperty('--i', MODES.findIndex(([m]) => m === d.mode));
         seg.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === d.mode));
@@ -145,6 +155,15 @@ function splitSheet(g, d, onChange) {
         const b = e.target.closest('[data-mode]');
         if (!b) return;
         d.mode = b.dataset.mode;
+        renderList();
+      });
+
+      // Who it was lately split among: a tap picks them, another one everybody again.
+      node.querySelector('.split-recent')?.addEventListener('click', (e) => {
+        const ids = recent[e.target.closest('[data-recent]')?.dataset.recent];
+        if (!ids) return;
+        const all = same(ids);
+        d.values.equal = Object.fromEntries(members.map((m) => [m.id, !m.archived && (all || ids.includes(m.id)) ? 1 : 0]));
         renderList();
       });
 
