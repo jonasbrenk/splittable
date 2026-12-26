@@ -17,8 +17,6 @@ const startsNew = (query) => query.get('neu') === '1';
 let teaser = { token: null, t: null }; // the invitation shown last, so the form has it at once
 
 const logo = html`<img class="welcome-icon" src="/icons/icon-192.png" alt="" width="84" height="84"><h1>Splittable</h1>`;
-/** What to do now, for someone on the way into a group. */
-const step = (register) => (register ? 'Erstelle ein Konto, um beizutreten' : 'Melde dich an, um beizutreten');
 const invitationTop = (t) => html`${groupTile(t, 'xl')}<h1>${t.name}</h1>`;
 
 /** Puts the group in place of the app's logo. Returns the invitation; throws when there is none to show. */
@@ -75,7 +73,7 @@ export default {
         <div class="welcome-top">
           ${teaser.t && teaser.token === invitation(query) ? invitationTop(teaser.t) : logo}
         </div>
-        ${invitation(query) ? html`<p class="welcome-from">${step(register)}</p>` : ''}
+        ${invitation(query) ? html`<p class="welcome-from">Erstelle ein Konto oder melde dich an</p>` : ''}
         <div class="segmented welcome-seg" role="tablist" style="--n:2;--i:${register ? 1 : 0}">
           <span class="segmented-thumb"></span>
           <button type="button" role="tab" aria-selected="${register ? 'false' : 'true'}" data-mode="login">Anmelden</button>
@@ -113,7 +111,6 @@ export default {
       field('name').tabIndex = r ? 0 : -1;
       field('password').autocomplete = r ? 'new-password' : 'current-password';
       button.querySelector('[data-label]').textContent = r ? 'Konto erstellen' : 'Anmelden';
-      if (token) root.querySelector('.welcome-from').textContent = step(r);
       error.hidden = true;
       const q = new URLSearchParams(location.search);
       if (r) q.set('neu', '1');
