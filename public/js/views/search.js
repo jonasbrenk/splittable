@@ -10,7 +10,6 @@ let caret = null; // where someone was typing when the page was drawn again (liv
 
 export default {
   live: true,
-  typing: true,
   render({ params, query }) {
     const g = store.group(params.id);
     if (!g) return notFound;
