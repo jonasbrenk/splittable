@@ -12,7 +12,6 @@ import { iban as checkIban, paypalName } from '../public/js/core/pay.js';
 export { Accounts, Group };
 
 const COOKIE = '__Host-sf';
-const DEVICE = '__Host-sfd'; // this device has signed in before (see Accounts.trust); stays when signing out
 const YEAR = 365 * 86_400;
 const ID = /^[a-z0-9]{6,32}$/;
 
@@ -25,20 +24,13 @@ function sessionCookie(token, { remember = true, clear = false } = {}) {
   return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax${age}`;
 }
 
-const deviceHash = async (request) => {
-  const token = cookie(request, DEVICE);
-  return token && token.length <= 100 ? sha256(token) : null;
-};
-
-/** The cookies after signing in. A device not to be remembered gets no lasting one. */
-async function signedIn(request, env, r, remember) {
-  const cookies = [sessionCookie(r.token, { remember })];
-  const token = remember && (await accounts(env).trust(r.user.id, await deviceHash(request)));
-  if (token) cookies.push(deviceCookie(token));
-  return json({ user: r.user }, { headers: { 'set-cookie': cookies } });
+/** For the limits: the address; of IPv6 the first half (a connection has all addresses of the second). */
+function connection(ip) {
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [head, tail] = ip.split('::').map((x) => x.split(':').filter(Boolean));
+  const all = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return all.slice(0, 4).map((x) => parseInt(x, 16).toString(16)).join(':');
 }
-
-const deviceCookie = (token) => `${DEVICE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${YEAR}`;
 
 const emailInvites = (env) => env.EMAIL_INVITES ?? EMAIL_INVITES;
 
@@ -79,7 +71,7 @@ async function dropInvitation(env, uid, which) {
 /** The API. Returns a Response or throws HttpError. */
 async function api(request, env, ctx, path) {
   const method = request.method;
-  const ip = request.headers.get('cf-connecting-ip') ?? 'local';
+  const ip = connection(request.headers.get('cf-connecting-ip') ?? 'local');
 
   // Writes (and live connections, which carry the cookie too) only from our own pages.
   if ((method !== 'GET' && method !== 'HEAD') || request.headers.get('upgrade')) {
@@ -104,16 +96,16 @@ async function api(request, env, ctx, path) {
     const r = await accounts(env).register({ emailHash: await emailHash(env, c.email), password: c.password, name: c.name, ip, remember });
     if (r.error === 'taken') throw new HttpError(409, 'Diese E-Mail ist schon registriert');
     if (r.error) throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
-    return signedIn(request, env, r, remember);
+    return json({ user: r.user }, { headers: { 'set-cookie': sessionCookie(r.token, { remember }) } });
   }
   if (path === '/api/auth/login' && method === 'POST') {
     const b = await body(request, 10_000);
     const c = credentials(b, false);
     const remember = b.remember !== false;
-    const r = await accounts(env).login({ emailHash: await emailHash(env, c.email), password: c.password, ip, remember, deviceHash: await deviceHash(request) });
+    const r = await accounts(env).login({ emailHash: await emailHash(env, c.email), password: c.password, ip, remember });
     if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'E-Mail oder Passwort falsch');
-    return signedIn(request, env, r, remember);
+    return json({ user: r.user }, { headers: { 'set-cookie': sessionCookie(r.token, { remember }) } });
   }
   if (path === '/api/auth/logout' && method === 'POST') {
     const s = await auth(request, env);
@@ -132,7 +124,7 @@ async function api(request, env, ctx, path) {
   if (path === '/api/auth/password' && method === 'POST') {
     const b = await body(request, 10_000);
     if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) throw new HttpError(400, 'Passwort: mindestens 8 Zeichen');
-    const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip, tokenHash: s.tokenHash, deviceHash: await deviceHash(request) });
+    const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip, tokenHash: s.tokenHash });
     if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
     if (r.error) throw new HttpError(401, 'Altes Passwort falsch');
     return json({ ok: true }, { headers });
@@ -194,8 +186,6 @@ async function api(request, env, ctx, path) {
   if (path === '/api/groups' && method === 'GET') {
     const ids = await accounts(env).groups(uid);
     const versions = await Promise.all(ids.map((id) => group(env, id).version(uid, s.user)));
-    // Signed in since before devices were noted: noted now.
-    if (s.remember && !cookie(request, DEVICE)) headers['set-cookie'] = [headers['set-cookie'] ?? [], deviceCookie(await accounts(env).trust(uid))].flat();
     return json({ groups: ids.map((id, i) => ({ id, version: versions[i] })).filter((g) => g.version) }, { headers });
   }
   if (path === '/api/groups' && method === 'POST') {

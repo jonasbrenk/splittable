@@ -38,8 +38,6 @@ export class Accounts extends DurableObject {
       -- The session a device's subscription belongs to: it ends with it. Own table: older code keeps working.
       CREATE TABLE IF NOT EXISTS push_session (endpoint TEXT PRIMARY KEY, session TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS push_mute (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
-      -- Devices an account has signed in on (a cookie of their own): not locked out when others try its password.
-      CREATE TABLE IF NOT EXISTS devices (token_hash TEXT NOT NULL, user_id TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (token_hash, user_id));
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       -- How to pay someone back (shown to the members of their groups). Own table: older code keeps working.
       CREATE TABLE IF NOT EXISTS user_pay (user_id TEXT PRIMARY KEY, paypal TEXT, iban TEXT);
@@ -49,7 +47,7 @@ export class Accounts extends DurableObject {
     }
   }
 
-  /** Counts an attempt; false when over the limit (those are not counted: the limit ends by itself). */
+  /** Counts an attempt; false when over the limit (then it does not count: the limit ends by itself). */
   #allow(kind, keys) {
     const [max, window] = LIMITS[kind];
     const now = Date.now();
@@ -60,16 +58,9 @@ export class Accounts extends DurableObject {
     return true;
   }
 
-  /** This device has signed in to the account: the token for its cookie (the one it has, `deviceHash`, stays: null). */
-  async trust(userId, deviceHash = null) {
-    const known = deviceHash && this.sql.exec('SELECT 1 FROM devices WHERE token_hash = ?', deviceHash).toArray().length;
-    const token = known ? null : randomToken();
-    const hash = known ? deviceHash : await sha256(token);
-    const now = Date.now();
-    this.sql.exec('INSERT OR REPLACE INTO devices VALUES (?, ?, ?)', hash, userId, now);
-    this.sql.exec('DELETE FROM devices WHERE seen < ?', now - SESSION_DAYS * DAY);
-    this.sql.exec('DELETE FROM devices WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM devices WHERE user_id = ? ORDER BY seen DESC, rowid DESC LIMIT 20)', userId, userId);
-    return token;
+  /** The password was right: that attempt does not count. */
+  #uncount(kind, keys) {
+    for (const k of keys) this.sql.exec('DELETE FROM attempts WHERE rowid = (SELECT MAX(rowid) FROM attempts WHERE key = ?)', `${kind}:${k}`);
   }
 
   #session(userId, remember) {
@@ -100,14 +91,14 @@ export class Accounts extends DurableObject {
     return { user: this.#user(id), token: await this.#session(id, remember) };
   }
 
-  async login({ emailHash, password, ip, remember, deviceHash = null }) {
+  async login({ emailHash, password, ip, remember }) {
+    // Only per connection, never per account: otherwise anyone could lock its owner out by wrong tries.
+    if (!this.#allow('login', [ip])) return { error: 'limit' };
     const row = this.sql.exec('SELECT * FROM users WHERE email_hash = ?', emailHash).toArray()[0];
-    // A device the account has signed in on has a limit of its own, so nobody can lock its owner out by wrong tries.
-    const known = row && deviceHash && this.sql.exec('SELECT 1 FROM devices WHERE token_hash = ? AND user_id = ?', deviceHash, row.id).toArray().length;
-    if (!this.#allow('login', known ? [`${deviceHash}:${row.id}`] : [ip, emailHash])) return { error: 'limit' };
     // Same work for unknown e-mails, so timing does not reveal which addresses exist.
     const pw = await hashPassword(password, row?.pw_salt ?? DUMMY.salt, row?.pw_iter ?? DUMMY.iterations);
     if (!row || !same(pw.hash, row.pw_hash)) return { error: 'wrong' };
+    this.#uncount('login', [ip]);
     return { user: this.#user(row.id), token: await this.#session(row.id, remember) };
   }
 
@@ -142,7 +133,6 @@ export class Accounts extends DurableObject {
   logoutAll(userId) {
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
     this.sql.exec('DELETE FROM push_subs WHERE user_id = ?', userId);
-    this.sql.exec('DELETE FROM devices WHERE user_id = ?', userId);
     this.#endPush();
   }
 
@@ -157,16 +147,18 @@ export class Accounts extends DurableObject {
     return this.#user(userId);
   }
 
-  /** The account's password, counted like signing in: 'ok', 'wrong' or 'limit'. */
+  /** The password of an account signed in, wrong tries counted (also per account: only its own devices get here): 'ok', 'wrong' or 'limit'. */
   async checkPassword({ userId, password, ip }) {
     if (!this.#allow('login', [ip, userId])) return 'limit';
     const row = this.sql.exec('SELECT pw_hash, pw_salt, pw_iter FROM users WHERE id = ?', userId).toArray()[0];
     const check = row && (await hashPassword(password, row.pw_salt, row.pw_iter));
-    return check && same(check.hash, row.pw_hash) ? 'ok' : 'wrong';
+    if (!check || !same(check.hash, row.pw_hash)) return 'wrong';
+    this.#uncount('login', [ip, userId]);
+    return 'ok';
   }
 
   /** New password; every other device is signed out (whoever knew the old one). */
-  async changePassword({ userId, old, password, ip, tokenHash, deviceHash = null }) {
+  async changePassword({ userId, old, password, ip, tokenHash }) {
     const r = await this.checkPassword({ userId, password: old, ip });
     if (r !== 'ok') return { error: r };
     const pw = await hashPassword(password);
@@ -175,7 +167,6 @@ export class Accounts extends DurableObject {
     // Also devices not yet linked to a session (subscribed before 1.5.3); this one is linked again at its next start.
     this.sql.exec('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_session)', userId);
     this.#endPush();
-    this.sql.exec('DELETE FROM devices WHERE user_id = ? AND token_hash != ?', userId, deviceHash ?? '');
     return { ok: true };
   }
 
@@ -187,7 +178,7 @@ export class Accounts extends DurableObject {
     const u = this.sql.exec('SELECT email_hash FROM users WHERE id = ?', userId).toArray()[0];
     if (!u) return;
     this.ctx.storage.transactionSync(() => {
-      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former', 'devices']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
+      for (const t of ['sessions', 'user_pay', 'push_subs', 'push_mute', 'memberships', 'former']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, userId);
       this.#endPush();
       this.sql.exec('DELETE FROM invitations WHERE email_hash = ?', u.email_hash);
       this.sql.exec('DELETE FROM users WHERE id = ?', userId);

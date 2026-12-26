@@ -66,19 +66,15 @@ async function worker(other = null) {
     env.GROUPS = ns(Group);
   }
   const later = [];
-  const jar = new Map();
+  let cookie = '';
   const call = async (method, path, body, extra = {}) => {
-    const headers = { origin: 'https://app.test', host: 'app.test', ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...extra, ...(body ? { 'content-type': 'application/json' } : {}) };
+    const headers = { origin: 'https://app.test', host: 'app.test', ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...extra };
     const res = await w.fetch(new Request(`https://app.test${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil: (p) => later.push(p) });
-    for (const set of res.headers.getSetCookie()) {
-      const [k, v] = set.split(';')[0].split(/=(.*)/s);
-      if (/Max-Age=0/.test(set)) jar.delete(k);
-      else jar.set(k, v);
-    }
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
     return { status: res.status, data: await res.json().catch(() => null) };
   };
   call.env = env;
-  call.jar = jar;
   call.settled = () => Promise.all(later.splice(0));
   return call;
 }
@@ -659,53 +655,33 @@ test('worker: who left comes back only themselves; without an account members ca
   assert.deepEqual([(await ben()).archived, (await ben()).claimed, (await ben()).pay], [false, false, undefined]);
 });
 
-test('worker: wrong tries by others do not lock out a device that has signed in before', async () => {
+test('worker: wrong passwords stop the connection they come from, never the account', async () => {
   const pw = 'tester-passwort';
-  const login = (call, password, ip) => call('POST', '/api/auth/login', { email: 'a@x.de', password }, { 'cf-connecting-ip': ip });
   const a = await worker();
   await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: pw });
-  await a('POST', '/api/auth/logout');
-  assert.ok(a.jar.has('__Host-sfd'));
-  const evil = await worker(a);
-  for (let i = 0; i < 10; i++) assert.equal((await login(evil, 'falsch-falsch', `9.9.9.${i}`)).status, 401);
-  assert.equal((await login(evil, pw, '9.9.9.99')).status, 429); // unknown device: still limited
-  assert.equal((await login(a, pw, '1.1.1.1')).status, 200);
-  // The device has a limit of its own.
-  for (let i = 0; i < 9; i++) await login(a, 'falsch-falsch', `1.1.2.${i}`);
-  assert.equal((await login(a, pw, '1.1.1.1')).status, 429);
-  // Another account's device does not count.
-  const b = await worker(a);
-  await b('POST', '/api/auth/register', { name: 'Ben', email: 'b@x.de', password: pw });
-  assert.equal((await login(b, pw, '2.2.2.2')).status, 429);
-  // Tries over the limit are not counted, so it ends 15 minutes after the last one that was.
+  const login = async (password, ip) => (await (await worker(a))('POST', '/api/auth/login', { email: 'a@x.de', password }, { 'cf-connecting-ip': ip })).status;
+  // Many tries from many connections: the owner still gets in, on a new device too.
+  for (let i = 0; i < 12; i++) assert.equal(await login('falsch-falsch', `9.9.9.${i}`), 401);
+  assert.equal(await login(pw, '1.1.1.1'), 200);
+  // Right ones do not count.
+  for (let i = 0; i < 12; i++) assert.equal(await login(pw, '1.1.1.1'), 200);
+  // Ten wrong ones from one connection: a pause there only, also when sent all at once.
+  const many = await Promise.all(Array.from({ length: 14 }, () => login('falsch-falsch', '6.6.6.6')));
+  assert.deepEqual([401, 429].map((s) => many.filter((x) => x === s).length), [10, 4]);
+  assert.equal(await login(pw, '6.6.6.6'), 429);
+  assert.equal(await login(pw, '1.1.1.1'), 200);
+  // IPv6: one connection, however its addresses are written.
+  for (let i = 0; i < 10; i++) await login('falsch-falsch', i % 2 ? `2001:db8::${i}` : `2001:0db8:0:0:a:b:c:${i}`);
+  assert.equal(await login(pw, '2001:db8::ffff'), 429);
+  assert.equal(await login(pw, '2001:db8:0:1::1'), 200);
+  // Tries during the pause do not make it longer.
   const realNow = Date.now;
-  Date.now = () => realNow() + 16 * 60_000;
   try {
-    assert.equal((await login(evil, pw, '9.9.9.99')).status, 200);
+    Date.now = () => realNow() + 10 * 60_000;
+    assert.equal(await login('falsch-falsch', '6.6.6.6'), 429);
+    Date.now = () => realNow() + 16 * 60_000;
+    assert.equal(await login(pw, '6.6.6.6'), 200);
   } finally {
     Date.now = realNow;
   }
-});
-
-test('worker: devices: noted for sessions from before, not without "stay signed in", gone with a new password', async () => {
-  const a = await worker();
-  await a('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
-  const count = () => a.env.ACCOUNTS.get('global').sql.exec('SELECT COUNT(*) AS n FROM devices').one().n;
-  a.jar.delete('__Host-sfd');
-  a.env.ACCOUNTS.get('global').sql.exec('DELETE FROM devices');
-  await a('GET', '/api/groups');
-  assert.ok(a.jar.has('__Host-sfd') && a.jar.has('__Host-sf'));
-  await a('GET', '/api/groups');
-  assert.equal(count(), 1);
-  const b = await worker(a);
-  await b('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort', remember: false });
-  await b('GET', '/api/groups');
-  assert.ok(!b.jar.has('__Host-sfd'));
-  const c = await worker(a);
-  await c('POST', '/api/auth/login', { email: 'a@x.de', password: 'tester-passwort' });
-  assert.equal(count(), 2);
-  await a('POST', '/api/auth/password', { old: 'tester-passwort', password: 'neues-passwort' });
-  assert.equal(count(), 1);
-  await a('DELETE', '/api/me', { password: 'neues-passwort' });
-  assert.equal(count(), 0);
 });
