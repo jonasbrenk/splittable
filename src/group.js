@@ -410,14 +410,18 @@ export class Group extends DurableObject {
     return !!r && !(r.email && r.at < Date.now() - INVITE_DAYS * 86_400_000);
   }
 
+  /** The name of who made an invitation, or null. */
+  #inviter(g, secret) {
+    const by = this.sql.exec('SELECT by_user FROM invites WHERE secret = ?', secret).toArray()[0]?.by_user;
+    return (by && g.members.find((m) => m.id === this.#linkOf(by))?.name) || null;
+  }
+
   /** What anyone with a good link sees, also signed out: the group and who invites, nothing else. */
   async teaser(secret) {
     await this.#report();
     const d = this.#load();
     if (!d || !this.#checkInvite(secret)) return null;
-    const by = this.sql.exec('SELECT by_user FROM invites WHERE secret = ?', secret).toArray()[0]?.by_user;
-    const from = by && d.g.members.find((m) => m.id === this.#linkOf(by))?.name;
-    return { name: d.g.name, emoji: d.g.emoji, color: d.g.color, from: from || null };
+    return { name: d.g.name, emoji: d.g.emoji, color: d.g.color, from: this.#inviter(d.g, secret) };
   }
 
   /** What someone invited sees before joining (it does not use up the invitation). Members see it with any link. */
@@ -431,6 +435,7 @@ export class Group extends DurableObject {
       name: d.g.name,
       emoji: d.g.emoji,
       color: d.g.color,
+      from: this.#inviter(d.g, secret),
       member: !!this.#memberOf(userId, d.g),
       members: d.g.members.filter((m) => !m.archived).map((m) => ({ id: m.id, name: m.name, claimed: claimed.has(m.id) })),
     };

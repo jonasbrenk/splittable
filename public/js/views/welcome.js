@@ -37,8 +37,8 @@ const intro = {
           <div class="welcome-top"></div>
           <p class="welcome-from"></p>
           <a class="btn primary block" href="/willkommen?${next}">Beitreten</a>
+          <div class="welcome-links">${appHint(location.origin + query.get('weiter'))}</div>
         </div>
-        ${appHint(location.origin + query.get('weiter'))}
       </div>`;
   },
   mount(root, { query }) {
@@ -51,7 +51,7 @@ const intro = {
         top.innerHTML = logo;
         if (err.status !== 404) return (from.textContent = 'Du bist in eine Gruppe eingeladen');
         from.textContent = 'Diese Einladung ist ungültig oder schon benutzt';
-        root.querySelector('.app-hint')?.remove();
+        root.querySelector('.welcome-links').remove();
         const a = box.querySelector('.btn');
         a.textContent = 'Zu Splittable';
         a.setAttribute('href', '/willkommen');

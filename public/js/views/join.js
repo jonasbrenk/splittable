@@ -1,4 +1,5 @@
-// Invitation link: pick who you are in the group, or join as someone new.
+// Invitation link, signed in: who invites to what and "Beitreten"; then, if there are names to pick from, who you are.
+// Looks like the invitation when signed out (welcome.js).
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar, groupTile } from '../ui/bits.js';
@@ -6,63 +7,73 @@ import { store } from '../store.js';
 import { navigate } from '../router.js';
 import { appHint, wireAppHint } from '../ui/app-hint.js';
 
+const later = html`<a class="link quiet" href="/" data-back="/">Nicht jetzt</a>`;
+
+const invitation = (p) => html`
+  <div class="welcome-top">${groupTile(p, 'xl')}<h1>${p.name}</h1></div>
+  <p class="welcome-from">${p.from ? html`<b>${p.from}</b> lädt dich in diese Gruppe ein` : 'Du bist in diese Gruppe eingeladen'}</p>
+  <button class="btn primary block" data-join>Beitreten</button>
+  <p class="form-error" hidden></p>
+  <div class="welcome-links">${later}${appHint(location.origin + location.pathname)}</div>`;
+
+const whoAreYou = (p, free) => html`
+  <div class="welcome-top"><h1>Wer bist du?</h1></div>
+  <p class="welcome-from">Diese Namen gibt es schon in <b>${p.name}</b></p>
+  <ul class="list card">
+    ${free.map((m) => html`<li><button class="row" data-member="${m.id}">${avatar(m)}<span class="row-main row-title">${m.name}</span>${icon('chevron', 'row-chevron')}</button></li>`)}
+    <li><button class="row accent-text" data-new><span class="av add">${icon('plus')}</span><span class="row-main row-title">Ich stehe nicht in der Liste</span></button></li>
+  </ul>
+  <p class="form-error" hidden></p>
+  <div class="welcome-links">${later}</div>`;
+
+const failed = (text) => html`
+  <div class="welcome-top"><img class="welcome-icon" src="/icons/icon-192.png" alt="" width="84" height="84"><h1>Splittable</h1></div>
+  <p class="welcome-from">${text}</p>
+  <a class="btn primary block" href="/" data-back="/">Zu meinen Gruppen</a>`;
+
 export default {
   kind: 'sheet',
-  render() {
-    return html`
-      <div class="screen sheet-screen join">
-        <header class="bar sheet-bar">
-          <a class="icon-btn" href="/" data-back="/" aria-label="Schließen">${icon('close')}</a>
-          <span></span><span class="icon-btn" aria-hidden="true"></span>
-        </header>
-        <div class="join-body"><div class="spinner"></div></div>
-      </div>`;
-  },
+  render: () => html`<div class="screen welcome join"><div class="welcome-intro"><div class="spinner"></div></div></div>`,
   mount(root, ctx) {
-    load(root, ctx);
+    load(root.querySelector('.welcome-intro'), ctx.params.token);
   },
 };
 
-async function load(root, { params }) {
-  {
-    const body = root.querySelector('.join-body');
-    let p;
-    try {
-      p = await store.preview(params.token);
-    } catch (err) {
-      body.innerHTML = html`<div class="empty"><p>${err.status ? 'Link ungültig oder schon benutzt' : 'Keine Verbindung'}</p></div>`;
-      return;
-    }
-    if (p.member) return navigate(`/g/${p.id}`, { replace: true });
-    const free = p.members.filter((m) => !m.claimed);
-    // Came through "Beitreten" on the invitation, and there is nobody to pick: straight in.
-    const joining = sessionStorage.getItem('sf-joining') === params.token;
-    sessionStorage.removeItem('sf-joining');
-    body.innerHTML = html`
-      <div class="join-head">
-        ${groupTile(p, 'xl')}
-        <h1>${p.name}</h1>
-      </div>
-      ${appHint(location.origin + location.pathname)}
-      ${free.length ? html`<h3 class="section-head">Wer bist du? Tippe auf deinen Namen</h3>
-      <ul class="list card">
-        ${free.map((m) => html`<li><button class="row" data-member="${m.id}">${avatar(m)}<span class="row-main row-title">${m.name}</span>${icon('chevron', 'row-chevron')}</button></li>`)}
-        <li><button class="row accent-text" data-new><span class="av add">${icon('plus')}</span><span class="row-main row-title">Ich stehe nicht in der Liste</span></button></li>
-      </ul>` : html`<button class="btn primary block" data-new>Beitreten</button>`}
-      <p class="form-error" hidden></p>`;
-    wireAppHint(body);
-    const error = body.querySelector('.form-error');
-    const join = async (choice) => {
-      try {
-        const g = await store.join(params.token, choice);
-        navigate(`/g/${g.id}`, { replace: true, dir: 'down' });
-      } catch (err) {
-        error.textContent = err.status ? err.message : 'Keine Verbindung';
-        error.hidden = false;
-      }
-    };
-    body.querySelectorAll('[data-member]').forEach((b) => b.addEventListener('click', () => join({ memberId: b.dataset.member })));
-    body.querySelector('[data-new]').addEventListener('click', () => join({ name: store.user().name }));
-    if (joining && !free.length) join({ name: store.user().name });
+async function load(box, token) {
+  let p;
+  try {
+    p = await store.preview(token);
+  } catch (err) {
+    box.innerHTML = failed(err.status ? 'Diese Einladung ist ungültig oder schon benutzt' : 'Keine Verbindung');
+    return;
   }
+  if (p.member) return navigate(`/g/${p.id}`, { replace: true });
+  const free = p.members.filter((m) => !m.claimed);
+
+  const join = async (choice) => {
+    try {
+      const g = await store.join(token, choice);
+      navigate(`/g/${g.id}`, { replace: true, dir: 'down' });
+    } catch (err) {
+      const error = box.querySelector('.form-error');
+      error.textContent = err.status ? err.message : 'Keine Verbindung';
+      error.hidden = false;
+    }
+  };
+  const joinNew = () => join({ name: store.user().name });
+  const next = () => {
+    if (!free.length) return joinNew();
+    box.innerHTML = whoAreYou(p, free);
+    box.querySelectorAll('[data-member]').forEach((b) => b.addEventListener('click', () => join({ memberId: b.dataset.member })));
+    box.querySelector('[data-new]').addEventListener('click', joinNew);
+  };
+
+  // Tapped "Beitreten" already, before signing in (welcome.js)?
+  const joining = sessionStorage.getItem('sf-joining') === token;
+  sessionStorage.removeItem('sf-joining');
+  if (joining && free.length) return next();
+  box.innerHTML = invitation(p);
+  wireAppHint(box);
+  box.querySelector('[data-join]').addEventListener('click', next);
+  if (joining) next();
 }

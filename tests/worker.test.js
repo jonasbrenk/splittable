@@ -726,6 +726,7 @@ test('worker: an invitation shows group and inviter signed out, as long as the l
   assert.equal(a.env.GROUPS.all.size, groups); // asking does not create one
   assert.equal((await out('GET', `/api/join/${link}`)).status, 401); // members' names only signed in
   await out('POST', '/api/auth/register', { name: 'Dora', email: 'd@x.de', password: 'tester-passwort' });
+  assert.equal((await out('GET', `/api/join/${link}`)).data.from, 'Anna');
   assert.equal((await out('POST', `/api/join/${link}`, { name: 'Dora', newId: 'dora000001' })).status, 200);
   assert.equal((await see(link)).status, 404); // used
   const next = await newLink();
