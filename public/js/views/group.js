@@ -172,7 +172,6 @@ function balancesContent(g, me) {
         <ul class="list card">
           ${transfers.map(
             (t) => {
-              // Mine: pay or remind (sheet); between others: record it.
               const mine = t.from === me || t.to === me;
               const inner = html`
                 <span class="av-stack">${avatar(store.member(g, t.from), 'sm')}${avatar(store.member(g, t.to), 'sm')}</span>
@@ -181,9 +180,7 @@ function balancesContent(g, me) {
                 </span>
                 <span class="row-end strong">${formatMoney(t.amount, g.currency)}</span>
                 ${icon('chevron', 'row-chevron')}`;
-              return html`<li>${mine
-                ? html`<button class="row transfer mine" ${settleAttrs(t)}>${inner}</button>`
-                : html`<a class="row transfer" href="/g/${g.id}/zahlung?von=${t.from}&an=${t.to}&betrag=${t.amount}">${inner}</a>`}</li>`;
+              return html`<li><button class="row transfer ${mine ? 'mine' : ''}" ${settleAttrs(t)}>${inner}</button></li>`;
             },
           )}
         </ul>`

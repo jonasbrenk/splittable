@@ -1,4 +1,4 @@
-// Settling a debt that concerns me: pay by PayPal or bank transfer and record it, or remind who owes me.
+// Settling a debt: record it as paid; my own ones also by PayPal or bank transfer, or remind who owes me.
 import { html, raw } from './html.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
@@ -30,11 +30,12 @@ function settle(g, t) {
   const me = store.me(g.id);
   const amount = formatMoney(t.amount, g.currency);
   const iOwe = t.from === me;
+  const owedMe = t.to === me;
   const other = shortName(g, iOwe ? t.to : t.from);
-  const pay = store.member(g, t.to)?.pay ?? {};
+  const pay = (iOwe && store.member(g, t.to)?.pay) || {};
   let next = null;
 
-  const options = iOwe ? Boolean(pay.paypal || pay.iban) : true;
+  const options = owedMe || Boolean(pay.paypal || pay.iban); // between others: only recording it
   const rows = iOwe
     ? html`
         ${pay.paypal ? html`<li><a class="row" href="${paypalLink(pay.paypal, t.amount, g.currency)}" target="_blank" rel="noopener">${icon('wallet')}<span class="row-main row-title">Mit PayPal zahlen</span>${icon('chevron', 'row-chevron')}</a></li>` : ''}
@@ -42,7 +43,7 @@ function settle(g, t) {
     : html`<li><button class="row" data-remind>${icon('share')}<span class="row-main row-title">Erinnern</span></button></li>`;
 
   return openSheet({
-    title: iOwe ? `${amount} an ${other}` : `${amount} von ${other}`,
+    title: iOwe ? `${amount} an ${other}` : owedMe ? `${amount} von ${other}` : `${amount} von ${other} an ${shortName(g, t.to)}`,
     cls: 'settle',
     body: html`
       ${options ? html`<ul class="list card">${rows}</ul>` : ''}
