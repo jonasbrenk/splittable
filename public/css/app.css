@@ -1100,8 +1100,7 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .search input::placeholder { color: var(--text-2); }
 .search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .home .search { margin: 4px 16px 14px; }
-.g-body > .search { margin: 14px 16px 4px; }
-.g-body.searching { min-height: 100dvh; } /* room to keep the field below the bar, however few hits */
+.bar > .search { flex: 1; min-width: 0; margin: 0 4px 0 0; }
 .search-clear { flex: none; display: none; place-items: center; width: 22px; height: 22px; margin-right: -2px; border-radius: 50%; background: var(--neg); color: #fff; }
 .search-clear .i { width: 13px; height: 13px; stroke-width: 3; }
 .search:has(input:not(:placeholder-shown)) .search-clear { display: grid; }

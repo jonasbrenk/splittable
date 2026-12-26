@@ -6,11 +6,11 @@ import { formatMoney } from '../core/money.js';
 import { settleAttrs, wireSettle } from '../ui/settle.js';
 import { balances, ownEffect, transfers as groupTransfers, live, stats } from '../core/balances.js';
 import { CATEGORIES } from '../core/categories.js';
-import { matcher } from '../core/search.js';
 import { store } from '../store.js';
 import { toast } from '../ui/toast.js';
 import { confirmDanger } from '../ui/confirm.js';
 import { swipeRows } from '../ui/swipe.js';
+import { holdKeyboard } from '../ui/sheet.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
 
@@ -18,8 +18,6 @@ import { illustration } from '../ui/illustrations.js';
 let statsMine = false;
 
 const SEARCH_FROM = 15; // entries; fewer are seen at a glance
-let search = { gid: null, text: '', typing: false }; // kept across live re-renders and while an entry is open
-const searchable = (g) => live(g).length >= SEARCH_FROM || (search.gid === g.id && !!search.text);
 
 export const notFound = html`
   <div class="screen">
@@ -72,7 +70,7 @@ function header(g, me) {
       </div>
       <a class="icon-btn glass" href="/" data-back="/" aria-label="Zurück">${icon('back')}</a>
       <span class="compact-title" aria-hidden="true"><span>${g.name}</span></span>
-      ${searchable(g) ? html`<button class="icon-btn glass" data-search aria-label="Ausgaben durchsuchen">${icon('search')}</button>` : ''}
+      ${live(g).length >= SEARCH_FROM ? html`<a class="icon-btn glass" href="/g/${g.id}/suche" data-search aria-label="Ausgaben durchsuchen">${icon('search')}</a>` : ''}
       <a class="icon-btn glass" href="/g/${g.id}/einstellungen" aria-label="Einstellungen">${icon('more')}</a>
     </nav>
     ${me ? summary(g, me) : ''}`;
@@ -142,7 +140,8 @@ function expenseRow(g, e, me, pending = false) {
     </li>`;
 }
 
-function expensesList(g, me) {
+/** All entries by day, newest first. */
+export function expensesList(g, me) {
   const list = live(g).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   if (!list.length) {
     return html`<div class="empty">${illustration('receipt')}<p>Noch keine Ausgaben</p></div>`;
@@ -153,92 +152,13 @@ function expensesList(g, me) {
     if (days.at(-1)?.date !== e.date) days.push({ date: e.date, items: [] });
     days.at(-1).items.push(e);
   }
-  const { text, typing } = search.gid === g.id ? search : {};
-  const field = !searchable(g) ? '' : html`
-    <label class="search" ${text || typing ? '' : 'hidden'}>
-      ${icon('search')}
-      <input type="search" placeholder="Suchen" value="${text ?? ''}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nach Titel, Person, Kategorie oder Betrag suchen">
-      <button type="button" class="search-clear" aria-label="Suche leeren">${icon('close')}</button>
-    </label>`;
-  return html`${field}${days.map(
+  return html`${days.map(
     (d) => html`
       <section class="day">
         <h3 class="day-head">${dayLabel(d.date)}</h3>
         <ul class="list card">${d.items.map((e) => expenseRow(g, e, me, pending.has(e.id)))}</ul>
       </section>`,
-  )}<p class="empty small no-hits" hidden>Nichts gefunden</p>`;
-}
-
-/**
- * The search field above the entries, opened by the magnifier in the bar and gone again when left empty. Hides what does
- * not fit, in place (so the keyboard stays open).
- */
-function wireSearch(root, g) {
-  const input = root.querySelector('.g-body .search input');
-  if (!input) return () => {};
-  if (search.gid !== g.id) search = { gid: g.id, text: '', typing: false };
-  const me = store.me(g.id);
-  const names = Object.fromEntries(g.members.map((m) => [m.id, m.id === me ? `Du ${m.name}` : m.name]));
-  const entries = new Map(g.expenses.map((e) => [e.id, e]));
-
-  const field = input.closest('.search');
-  let ended = false;
-
-  const filter = () => {
-    const fits = matcher(search.text, (id) => names[id] ?? '');
-    let hits = 0;
-    for (const day of root.querySelectorAll('.g-body .day')) {
-      let shown = 0;
-      for (const row of day.querySelectorAll('[data-id]')) {
-        row.hidden = !fits(entries.get(row.dataset.id));
-        if (!row.hidden) shown++;
-      }
-      day.hidden = !shown;
-      hits += shown;
-    }
-    root.querySelector('.no-hits').hidden = hits > 0;
-    root.querySelector('.g-body').classList.toggle('searching', !!search.text || search.typing);
-  };
-  // While searching the field sits right below the bar, so the hits have the whole screen.
-  const lift = () => {
-    const top = field.getBoundingClientRect().top - root.querySelector('.g-bar').getBoundingClientRect().bottom - 10;
-    if (Math.abs(top) > 1) scrollBy({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  };
-
-  if (search.typing) {
-    input.focus({ preventScroll: true }); // drawn again while typing
-    input.setSelectionRange(input.value.length, input.value.length);
-  }
-  filter();
-  root.querySelector('[data-search]').addEventListener('click', () => {
-    field.hidden = false;
-    input.focus({ preventScroll: true }); // in the tap: iOS opens the keyboard only then
-    lift();
-  });
-  input.addEventListener('focus', () => {
-    search.typing = true;
-    filter();
-    lift();
-  });
-  input.addEventListener('blur', () => {
-    if (ended) return; // drawn again: goes on in the new field
-    search.typing = false;
-    filter();
-    // Not at once: the list moving up would take the entry away from under a tap.
-    setTimeout(() => {
-      if (!ended && !search.typing) field.hidden = !search.text;
-    }, 300);
-  });
-  input.addEventListener('input', () => {
-    search.text = input.value.trim();
-    filter();
-  });
-  input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
-  return () => {
-    ended = true;
-    if (!location.pathname.startsWith(`/g/${g.id}`)) search = { gid: null, text: '', typing: false };
-    else if (location.pathname !== `/g/${g.id}`) search.typing = false;
-  };
+  )}`;
 }
 
 /* ---------- Salden ---------- */
@@ -403,7 +323,7 @@ export const groupView = {
     if (!g) return;
     countUp(root);
     wireSettle(root, g.id);
-    const endSearch = wireSearch(root, g);
+    root.querySelector('[data-search]')?.addEventListener('click', holdKeyboard);
 
     // Briefly highlight a just-saved row, and what others just added.
     const flash = sessionStorage.getItem('sf-flash');
@@ -530,7 +450,6 @@ export const groupView = {
     });
     return () => {
       unswipe();
-      endSearch();
       docEl.classList.remove('g-top');
       docEl.style.removeProperty('--over-top');
       removeEventListener('scroll', onScroll);
