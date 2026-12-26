@@ -11,6 +11,7 @@ let caret = null; // where someone was typing when the page was drawn again (liv
 
 export default {
   live: true,
+  still: true,
   render({ params, query }) {
     const g = store.group(params.id);
     if (!g) return notFound;
@@ -18,6 +19,8 @@ export default {
       <div class="screen search-page">
         <header class="bar">
           <a class="icon-btn" href="/g/${g.id}" data-back="/g/${g.id}" aria-label="Zurück">${icon('back')}</a>
+          <h2 class="bar-title">Suche</h2>
+          <span class="icon-btn ghost"></span>
           <label class="search">
             ${icon('search')}
             <input type="search" placeholder="Titel, Person, Betrag …" value="${query.get('q') ?? ''}" maxlength="60" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Ausgaben durchsuchen">
