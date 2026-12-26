@@ -129,7 +129,7 @@ function memberSheet(g, m) {
         b.addEventListener('click', async () => {
           const act = b.dataset.act;
           close();
-          if (act === 'profile') navigate('/profil');
+          if (act === 'profile') navigate('/profil/name');
           if (act === 'invite') addSheet(g, m);
           if (act === 'link') shareInvite(g);
           if (act === 'rename') {

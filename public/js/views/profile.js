@@ -1,9 +1,8 @@
-// Profile: name, password, sign out, app version.
+// Profile: the ways to my account's settings (account.js), sign out, app version.
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
 import { avatar } from '../ui/bits.js';
 import { store } from '../store.js';
-import { promptText } from '../ui/pickers.js';
 import { openSheet } from '../ui/sheet.js';
 import { toast, toastError } from '../ui/toast.js';
 import { confirmDanger } from '../ui/confirm.js';
@@ -12,83 +11,10 @@ import { checkForUpdates } from '../update.js';
 import { isInstalled, openInstall } from '../ui/install.js';
 import { shareLink } from '../ui/share.js';
 import { busy } from '../ui/busy.js';
-import { formatIban, iban, paypalName } from '../core/pay.js';
 import { disablePush, enablePush, pushEnabled, pushSupported, PushError } from '../push.js';
 import { savedSwitch, switchAttrs } from '../ui/switch.js';
 
 let pushOn = false; // this device, as last checked (the check is async; kept across live re-renders)
-
-/** PayPal.me name and IBAN: shown to the members of my groups when they owe me (ui/settle.js). */
-function paySheet() {
-  const u = store.user();
-  return openSheet({
-    title: 'Zahlungsdaten',
-    cancel: true,
-    focus: 'input',
-    body: html`<form class="prompt stack">
-      <input class="field" name="paypal" placeholder="PayPal.me-Name" value="${u.paypal ?? ''}" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <input class="field" name="iban" placeholder="IBAN" value="${u.iban ? formatIban(u.iban) : ''}" autocomplete="off" autocapitalize="characters" spellcheck="false">
-      <p class="sheet-text">Sichtbar für deine Gruppen.</p>
-      <p class="form-error" hidden></p>
-      <button class="btn primary block" type="submit">Speichern</button>
-    </form>`,
-    mount(node, close) {
-      const form = node.querySelector('form');
-      const error = node.querySelector('.form-error');
-      const fail = (text) => {
-        error.textContent = text;
-        error.hidden = false;
-      };
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const f = new FormData(form);
-        const paypal = paypalName(f.get('paypal'));
-        const account = iban(f.get('iban'));
-        if (paypal === false) return fail('PayPal.me-Name prüfen');
-        if (account === false) return fail('IBAN prüfen');
-        try {
-          await store.updateMe({ paypal, iban: account });
-          close();
-          toast('Gespeichert');
-        } catch (err) {
-          fail(err.status ? err.message : 'Keine Verbindung');
-        }
-      });
-    },
-  });
-}
-
-function passwordSheet() {
-  return openSheet({
-    title: 'Passwort ändern',
-    cancel: true,
-    focus: 'input',
-    body: html`<form class="prompt stack">
-      <input class="vh" type="email" name="username" autocomplete="username" value="${store.loginEmail()}" tabindex="-1" aria-hidden="true">
-      <input class="field" type="password" name="old" placeholder="Aktuelles Passwort" autocomplete="current-password">
-      <input class="field" type="password" name="password" placeholder="Neues Passwort" autocomplete="new-password" minlength="8">
-      <p class="form-error" hidden></p>
-      <button class="btn primary block" type="submit">Ändern</button>
-    </form>`,
-    mount(node, close) {
-      const form = node.querySelector('form');
-      const error = node.querySelector('.form-error');
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const f = new FormData(form);
-        try {
-          if (String(f.get('password')).length < 8) throw Object.assign(new Error('Passwort: mindestens 8 Zeichen'), { status: 400 });
-          await store.changePassword(String(f.get('old')), String(f.get('password')));
-          close();
-          toast('Passwort geändert');
-        } catch (err) {
-          error.textContent = err.status ? err.message : 'Keine Verbindung';
-          error.hidden = false;
-        }
-      });
-    },
-  });
-}
 
 function deleteSheet() {
   return openSheet({
@@ -140,9 +66,9 @@ export default {
           <h1>${u.name}</h1>
         </div>
         <ul class="list card">
-          <li><button class="row" data-rename>${icon('pencil')}<span class="row-main row-title">Name ändern</span>${icon('chevron', 'row-chevron')}</button></li>
-          <li><button class="row" data-password>${icon('lock')}<span class="row-main row-title">Passwort ändern</span>${icon('chevron', 'row-chevron')}</button></li>
-          <li><button class="row" data-pay>${icon('wallet')}<span class="row-main row-title">Zahlungsdaten</span>${icon('chevron', 'row-chevron')}</button></li>
+          <li><a class="row" href="/profil/name">${icon('pencil')}<span class="row-main row-title">Name</span>${icon('chevron', 'row-chevron')}</a></li>
+          <li><a class="row" href="/profil/passwort">${icon('lock')}<span class="row-main row-title">Passwort</span>${icon('chevron', 'row-chevron')}</a></li>
+          <li><a class="row" href="/profil/zahlungsdaten">${icon('wallet')}<span class="row-main row-title">Zahlungsdaten</span><span class="row-end sub">${[u.paypal && 'PayPal', u.iban && 'IBAN'].filter(Boolean).join(', ')}</span>${icon('chevron', 'row-chevron')}</a></li>
         </ul>
         ${pushSupported()
           ? html`<ul class="list card">
@@ -165,12 +91,6 @@ export default {
   },
   mount(root) {
     const on = (sel, fn) => root.querySelector(sel)?.addEventListener('click', fn);
-    on('[data-rename]', async () => {
-      const name = await promptText({ title: 'Name', value: store.user().name });
-      if (name) await store.updateMe({ name }).catch(toastError);
-    });
-    on('[data-password]', passwordSheet);
-    on('[data-pay]', paySheet);
     on('[data-install]', openInstall);
     on('[data-delete-account]', deleteSheet);
     on('[data-share-app]', (e) => busy(e.currentTarget, () => shareLink({ title: 'Splittable', text: 'Gemeinsame Ausgaben einfach teilen:', url: location.origin })));

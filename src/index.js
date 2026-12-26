@@ -126,7 +126,7 @@ async function api(request, env, ctx, path) {
     if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) throw new HttpError(400, 'Passwort: mindestens 8 Zeichen');
     const r = await accounts(env).changePassword({ userId: uid, old: String(b.old ?? ''), password: b.password, ip, tokenHash: s.tokenHash });
     if (r.error === 'limit') throw new HttpError(429, 'Zu viele Versuche. Bitte später erneut versuchen.');
-    if (r.error) throw new HttpError(401, 'Altes Passwort falsch');
+    if (r.error) throw new HttpError(401, 'Aktuelles Passwort falsch');
     return json({ ok: true }, { headers });
   }
   if (path === '/api/rates/history' && method === 'GET') {
