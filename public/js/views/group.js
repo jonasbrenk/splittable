@@ -10,7 +10,6 @@ import { store } from '../store.js';
 import { toast } from '../ui/toast.js';
 import { confirmDanger } from '../ui/confirm.js';
 import { swipeRows } from '../ui/swipe.js';
-import { holdKeyboard } from '../ui/sheet.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
 
@@ -323,7 +322,6 @@ export const groupView = {
     if (!g) return;
     countUp(root);
     wireSettle(root, g.id);
-    root.querySelector('[data-search]')?.addEventListener('click', holdKeyboard);
 
     // Briefly highlight a just-saved row, and what others just added.
     const flash = sessionStorage.getItem('sf-flash');

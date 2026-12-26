@@ -2,7 +2,6 @@
 // kept in the address, so it is still there after opening an entry and coming back.
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
-import { takeKeyboard } from '../ui/sheet.js';
 import { matcher } from '../core/search.js';
 import { store } from '../store.js';
 import { expensesList, notFound } from './group.js';
@@ -11,7 +10,7 @@ let caret = null; // where someone was typing when the page was drawn again (liv
 
 export default {
   live: true,
-  still: true,
+  typing: true,
   render({ params, query }) {
     const g = store.group(params.id);
     if (!g) return notFound;
@@ -55,7 +54,7 @@ export default {
       input.focus({ preventScroll: true });
       input.setSelectionRange(caret, caret);
       caret = null;
-    } else takeKeyboard(input);
+    }
 
     input.addEventListener('input', () => {
       const q = input.value.trim();

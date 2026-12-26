@@ -151,20 +151,6 @@ function keyboardProxy(like) {
   return p;
 }
 
-let held = null;
-/** The same for a page: called in the tap that opens it; the page then calls `takeKeyboard(field)`. */
-export function holdKeyboard() {
-  held?.remove();
-  const p = (held = keyboardProxy());
-  setTimeout(() => p.remove(), 1500); // the page did not come
-}
-export function takeKeyboard(field) {
-  if (!held?.isConnected) return;
-  field.focus({ preventScroll: true });
-  held.remove();
-  held = null;
-}
-
 /**
  * @param {{title?: string, body: any, done?: string, mount?: (el: HTMLElement, close: Function) => void}} opts
  * @returns {Promise<void>} resolves when closed

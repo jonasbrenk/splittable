@@ -1,5 +1,5 @@
 // History router with View Transitions.
-// Views: { kind?: 'page'|'sheet', live?: bool, still?: bool (fades instead of sliding, see render), render(ctx) → html, mount?(root, ctx) → cleanup, theme?(ctx) → css colour }
+// Views: { kind?: 'page'|'sheet', live?: bool, typing?: bool (left with the keyboard open: fades, see render), render(ctx) → html, mount?(root, ctx) → cleanup, theme?(ctx) → css colour }
 // Directions: forward/back slide horizontally, up/down for full-screen sheets, none for tab switches.
 
 const routes = [];
@@ -93,8 +93,8 @@ function render(dir, keepY, swiped = false) {
   let d = dir;
   if (d === 'forward' && kind === 'sheet' && prevKind !== 'sheet') d = 'up';
   if (d === 'back' && prevKind === 'sheet' && kind !== 'sheet') d = 'down';
-  // The keyboard comes or goes with these pages. iOS resizes the view meanwhile, which breaks a running slide.
-  const fade = d !== 'none' && !!current && (view.still || current.view.still) && !reduced.matches;
+  // The keyboard closes with the page: iOS resizes the view meanwhile, which breaks a running slide.
+  const fade = d !== 'none' && !!current?.view.typing && document.documentElement.classList.contains('kb-open') && !reduced.matches;
   if (fade) d = 'none';
   const y = keepY ?? (dir === 'back' ? (scrolls.get(index) ?? 0) : 0);
 
