@@ -9,12 +9,12 @@ import { loadPastRates, pastRates } from '../core/rates.js';
 import { notFound } from './group.js';
 
 const COLOURS = 8; // see --s1 … --s8 in app.css; more currencies are only listed
-const LABELS = 4; // up to so many lines are named at their end
 const W = 358;
 const H = 220;
-const TOP = 26;
+const TOP = 28;
 const BOTTOM = 22;
 const LEFT = 48;
+const RIGHT = W - 16;
 
 const today = () => new Date().toLocaleDateString('sv-SE');
 const time = (d) => Date.parse(`${d}T00:00:00Z`);
@@ -35,57 +35,49 @@ function data(g) {
   return { g, start, dates, wanted, all, days };
 }
 
-/** Round steps for the axis: about four lines, always one at 0. */
+/** Round steps for the axis: two to four lines within the values, one of them at 0. */
 function ticks(lo, hi) {
-  const raw = (hi - lo) / 4;
+  const raw = (hi - lo) / 3;
   const p = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((x) => x * p).find((x) => x >= raw * 0.999);
-  const from = Math.floor(lo / step + 1e-9);
-  const to = Math.ceil(hi / step - 1e-9);
+  const from = Math.ceil(lo / step);
+  const to = Math.floor(hi / step);
   return { digits: Math.max(0, -Math.floor(Math.log10(step) + 1e-9)), list: Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step) };
 }
 
 /** Where things are in the plot. */
 function scale({ all, start, dates }) {
   const lines = all.slice(0, COLOURS).filter((s) => s.points.length);
-  const named = lines.length <= LABELS;
   const values = lines.flatMap((s) => s.points.map((p) => p.pct));
-  const t = ticks(Math.min(-0.5, ...values), Math.max(0.5, ...values));
-  const [lo, hi] = [t.list[0], t.list.at(-1)];
-  const right = named ? W - 42 : W - 14;
+  // Some air around the lines; hardly any change stays a flat line.
+  const [min, max] = [Math.min(-0.5, ...values), Math.max(0.5, ...values)];
+  const [lo, hi] = [min - (max - min) * 0.08, max + (max - min) * 0.08];
   const [a, b] = [time(dates[0]), time(dates.at(-1))];
   return {
     lines,
-    named,
-    t,
-    right,
-    x: (d) => LEFT + ((time(d) - a) / (b - a)) * (right - LEFT),
+    t: ticks(lo, hi),
+    x: (d) => LEFT + ((time(d) - a) / (b - a)) * (RIGHT - LEFT),
     y: (v) => TOP + ((hi - v) / (hi - lo)) * (H - TOP - BOTTOM),
-    startX: start && start > dates[0] ? LEFT + ((time(start) - a) / (b - a)) * (right - LEFT) : null,
+    startX: start && start > dates[0] ? LEFT + ((time(start) - a) / (b - a)) * (RIGHT - LEFT) : null,
   };
 }
 
 function plot(d) {
-  const { lines, named, t, right, x, y, startX } = scale(d);
+  const { lines, t, x, y, startX } = scale(d);
   const path = (points) => points.map((p) => `${x(p.date).toFixed(1)},${y(p.pct).toFixed(1)}`).join(' ');
-  // Names at the ends, moved apart where lines end close together.
-  const ends = lines.map((s) => ({ s, y: y(s.points.at(-1).pct) })).sort((a, b) => a.y - b.y);
-  ends.forEach((e, i) => i && (e.y = Math.max(e.y, ends[i - 1].y + 13)));
-  const over = (ends.at(-1)?.y ?? 0) - (H - BOTTOM);
-  if (over > 0) ends.forEach((e) => (e.y -= over));
   const colour = (s) => `--c:var(--s${d.all.indexOf(s) + 1})`;
   return html`
     <svg class="fx-plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kursverlauf gegenüber ${d.g.currency}, die Werte stehen in der Liste darunter">
       ${startX !== null ? html`<rect class="fx-before" x="${LEFT}" y="${TOP}" width="${startX - LEFT}" height="${H - TOP - BOTTOM}"></rect>` : ''}
       ${t.list.map((v) => html`
-        <line class="${Math.abs(v) < 1e-9 ? 'fx-zero' : 'fx-grid'}" x1="${LEFT}" x2="${right}" y1="${y(v)}" y2="${y(v)}"></line>
+        <line class="${Math.abs(v) < 1e-9 ? 'fx-zero' : 'fx-grid'}" x1="${LEFT}" x2="${RIGHT}" y1="${y(v)}" y2="${y(v)}"></line>
         <text class="fx-text" x="${LEFT - 6}" y="${y(v) + 3.5}" text-anchor="end">${percent(v, t.digits)}</text>`)}
       ${startX !== null
         ? html`<line class="fx-start" x1="${startX}" x2="${startX}" y1="${TOP - 6}" y2="${H - BOTTOM}"></line>
             <text class="fx-text" x="${startX > W / 2 ? startX + 4 : startX - 4}" y="${TOP - 12}" text-anchor="${startX > W / 2 ? 'end' : 'start'}">Erste Ausgabe</text>`
         : ''}
       <text class="fx-text" x="${LEFT}" y="${H - 5}">${day(d.dates[0])}</text>
-      <text class="fx-text" x="${right}" y="${H - 5}" text-anchor="end">Heute</text>
+      <text class="fx-text" x="${RIGHT}" y="${H - 5}" text-anchor="end">Heute</text>
       ${lines.map((s) => {
         const before = startX === null ? [] : s.points.filter((p) => p.date <= d.start);
         const since = startX === null ? s.points : s.points.filter((p, i) => p.date >= d.start || (s.points[i + 1]?.date ?? '') > d.start || i === s.points.length - 1);
@@ -95,7 +87,6 @@ function plot(d) {
       })}
       <line class="fx-cross" data-cross y1="${TOP}" y2="${H - BOTTOM}" visibility="hidden"></line>
       ${lines.map((s) => html`<circle class="fx-dot" style="${colour(s)}" data-dot="${s.cur}" r="4" cx="${x(s.points.at(-1).date)}" cy="${y(s.points.at(-1).pct)}"></circle>`)}
-      ${named ? ends.map((e) => html`<text class="fx-text fx-name" x="${right + 8}" y="${e.y + 3.5}">${e.s.cur}</text>`) : ''}
     </svg>`;
 }
 
@@ -113,7 +104,7 @@ function content(d, failed) {
     return html`<div class="empty"><p>${failed ? 'Kurse gerade nicht verfügbar' : 'Kurse werden geladen …'}</p></div>`;
   }
   return html`
-    <p class="fx-day"><strong data-day></strong><span class="sub">Wert in ${g.currency}, Veränderung seit ${start ? 'der ersten Ausgabe' : '30 Tagen'}</span></p>
+    <p class="fx-day"><strong data-day></strong><span class="sub">gegenüber ${day(start ?? days[0])}</span></p>
     <div class="card fx-card" data-plot tabindex="0">${plot(d)}</div>
     <ul class="list card">
       ${all.map((s, i) => html`
@@ -156,7 +147,7 @@ export default {
         index = Math.max(0, Math.min(last, i));
         const date = d.days[index];
         const now = index === last;
-        body.querySelector('[data-day]').textContent = now ? 'Aktuell' : day(date, { weekday: 'short', day: 'numeric', month: 'long' });
+        body.querySelector('[data-day]').textContent = now ? 'Heute' : day(date, { weekday: 'short', day: 'numeric', month: 'long' });
         const cross = body.querySelector('[data-cross]');
         cross.setAttribute('visibility', now ? 'hidden' : 'visible');
         cross.setAttribute('x1', s.x(date));
