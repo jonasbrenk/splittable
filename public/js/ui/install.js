@@ -73,34 +73,34 @@ function hideBanner() {
 
 // One step: what to do (verb), the button's name (bold, with its icon if it has one), where to find it (muted).
 const st = (verb, label, ic = null, hint = '') => ({ verb, label, ic, hint });
+const glyph = (ic) => html`<span class="install-glyph">${ic.length === 1 ? ic : icon(ic)}</span>`;
 const step = (n, { verb, label, ic, hint }) => html`
   <li class="install-step">
     <span class="install-n">${n}</span>
     <span class="install-label">${verb}
-      ${ic ? html`<span class="install-glyph">${ic.length === 1 ? ic : icon(ic)}</span>` : ''}<b>${label}</b>${hint ? html` <span>${hint}</span>` : ''}</span>
+      ${ic ? glyph(ic) : ''}<b>${label}</b>${hint ? html` <span>${hint}</span>` : ''}</span>
   </li>`;
 
-/** Short steps for exactly this OS, version and browser; null = not possible here. */
+/**
+ * Short steps for this system and browser; null = not possible here. On phones they name the buttons by symbol and
+ * label, not by place: where the browser's bar has them changes with its version and with the user's own settings,
+ * which a page cannot see.
+ */
 function steps({ os, version, browser }) {
-  const home = st('Wähle', '„Zum Home-Bildschirm“', null, 'weiter unten in der Liste');
-  const add = st('Tippe oben rechts auf', '„Hinzufügen“');
   if (os === 'ios') {
-    if (browser === 'Safari') {
-      return version >= 26
-        ? [st('Tippe auf', 'Mehr', 'more', 'unten rechts'), st('Tippe auf', 'Teilen', 'share'), home, add]
-        : [st('Tippe auf', 'Teilen', 'share', 'in der Leiste unten'), home, add];
-    }
-    if (version && version < 16.4) return null; // other browsers can add to the home screen only since iOS 16.4
-    if (browser === 'Chrome') return [st('Tippe auf', 'Teilen', 'share', 'in der Adressleiste'), home, add];
-    if (browser === 'Edge') return [st('Tippe auf', 'Menü', 'more'), st('Tippe auf', 'Teilen', 'share'), home, add];
-    if (browser === 'Firefox') return [st('Tippe auf', 'Menü', '☰'), st('Tippe auf', 'Teilen', 'share'), home, add];
-    return null; // in-app browser (WhatsApp, Instagram …)
+    if (browser === 'App') return null; // in-app browser (WhatsApp, Instagram …)
+    if (browser !== 'Safari' && version && version < 16.4) return null; // others can add to the home screen only since iOS 16.4
+    return [
+      st('Tippe auf', 'Teilen', 'share', html`<br>Nicht da? Erst auf ${glyph('more')} oder ${glyph('☰')}`),
+      st('Wähle', '„Zum Home-Bildschirm“', null, 'weiter unten in der Liste'),
+      st('Tippe auf', '„Hinzufügen“'),
+    ];
   }
   if (os === 'android') {
-    if (browser === 'Samsung Internet') return [st('Tippe auf', 'Menü', '☰', 'unten rechts'), st('Wähle', '„Seite hinzufügen zu“'), st('Wähle', '„Startbildschirm“')];
+    if (browser === 'Samsung Internet') return [st('Tippe auf', 'Menü', '☰'), st('Wähle', '„Seite hinzufügen zu“'), st('Wähle', '„Startbildschirm“')];
     if (browser === 'Firefox') return [st('Tippe auf', 'Menü', '⋮'), st('Wähle', '„Installieren“'), st('Bestätige mit', '„Hinzufügen“')];
-    if (browser === 'Edge') return [st('Tippe auf', 'Menü', '☰', 'unten'), st('Wähle', '„Zum Telefon hinzufügen“'), st('Bestätige mit', '„Installieren“')];
-    return [st('Tippe auf', 'Menü', '⋮', 'oben rechts'), st('Wähle', '„Zum Startbildschirm hinzufügen“'), st('Bestätige mit', '„Installieren“')];
+    if (browser === 'Edge') return [st('Tippe auf', 'Menü', '☰'), st('Wähle', '„Zum Telefon hinzufügen“'), st('Bestätige mit', '„Installieren“')];
+    return [st('Tippe auf', 'Menü', '⋮'), st('Wähle', '„Zum Startbildschirm hinzufügen“'), st('Bestätige mit', '„Installieren“')];
   }
   if (browser === 'Safari') return version >= 17 ? [st('Klicke in der Menüleiste auf', '„Ablage“'), st('Wähle', '„Zum Dock hinzufügen“'), st('Bestätige mit', '„Hinzufügen“')] : null;
   if (browser === 'Edge') return [st('Klicke auf', 'Menü', '…'), st('Wähle', '„Apps“ › „Diese Website als App installieren“'), st('Bestätige mit', '„Installieren“')];

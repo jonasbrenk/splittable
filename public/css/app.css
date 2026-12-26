@@ -1425,7 +1425,7 @@ html:not(.signed-in) #install-banner { padding-right: 12px; }
 .install-label > b { font-weight: 650; }
 .install-label > span:not(.install-glyph) { color: var(--text-2); }
 .install-n { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 14px; font-weight: 700; }
-.install-glyph { display: inline-grid; place-items: center; vertical-align: -6px; width: 26px; height: 26px; margin: 0 5px 0 3px; border-radius: 8px; background: var(--surface-2); color: var(--accent); font-size: 17px; font-weight: 700; }
+.install-glyph { display: inline-grid; place-items: center; vertical-align: middle; width: 26px; height: 26px; margin: 0 5px 0 3px; border-radius: 8px; background: var(--surface-2); color: var(--accent); font-size: 17px; font-weight: 700; }
 .install-glyph .i { width: 16px; height: 16px; }
 
 
