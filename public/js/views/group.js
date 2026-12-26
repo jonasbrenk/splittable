@@ -19,6 +19,7 @@ let statsMine = false;
 
 const SEARCH_FROM = 15; // entries; fewer are seen at a glance
 let search = { gid: null, text: '', typing: false }; // kept across live re-renders and while an entry is open
+const searchable = (g) => live(g).length >= SEARCH_FROM || (search.gid === g.id && !!search.text);
 
 export const notFound = html`
   <div class="screen">
@@ -71,6 +72,7 @@ function header(g, me) {
       </div>
       <a class="icon-btn glass" href="/" data-back="/" aria-label="Zurück">${icon('back')}</a>
       <span class="compact-title" aria-hidden="true"><span>${g.name}</span></span>
+      ${searchable(g) ? html`<button class="icon-btn glass" data-search aria-label="Ausgaben durchsuchen">${icon('search')}</button>` : ''}
       <a class="icon-btn glass" href="/g/${g.id}/einstellungen" aria-label="Einstellungen">${icon('more')}</a>
     </nav>
     ${me ? summary(g, me) : ''}`;
@@ -151,11 +153,11 @@ function expensesList(g, me) {
     if (days.at(-1)?.date !== e.date) days.push({ date: e.date, items: [] });
     days.at(-1).items.push(e);
   }
-  const text = search.gid === g.id ? search.text : '';
-  const field = list.length < SEARCH_FROM && !text ? '' : html`
-    <label class="search">
+  const { text, typing } = search.gid === g.id ? search : {};
+  const field = !searchable(g) ? '' : html`
+    <label class="search" ${text || typing ? '' : 'hidden'}>
       ${icon('search')}
-      <input type="search" placeholder="Suchen" value="${text}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nach Titel, Person, Kategorie oder Betrag suchen">
+      <input type="search" placeholder="Suchen" value="${text ?? ''}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nach Titel, Person, Kategorie oder Betrag suchen">
       <button type="button" class="search-clear" aria-label="Suche leeren">${icon('close')}</button>
     </label>`;
   return html`${field}${days.map(
@@ -167,7 +169,10 @@ function expensesList(g, me) {
   )}<p class="empty small no-hits" hidden>Nichts gefunden</p>`;
 }
 
-/** The search field above the entries: hides what does not fit, in place (so the keyboard stays open). */
+/**
+ * The search field above the entries, opened by the magnifier in the bar and gone again when left empty. Hides what does
+ * not fit, in place (so the keyboard stays open).
+ */
 function wireSearch(root, g) {
   const input = root.querySelector('.g-body .search input');
   if (!input) return () => {};
@@ -176,6 +181,7 @@ function wireSearch(root, g) {
   const names = Object.fromEntries(g.members.map((m) => [m.id, m.id === me ? `Du ${m.name}` : m.name]));
   const entries = new Map(g.expenses.map((e) => [e.id, e]));
 
+  const field = input.closest('.search');
   let ended = false;
 
   const filter = () => {
@@ -195,8 +201,8 @@ function wireSearch(root, g) {
   };
   // While searching the field sits right below the bar, so the hits have the whole screen.
   const lift = () => {
-    const top = input.closest('.search').getBoundingClientRect().top - root.querySelector('.g-bar').getBoundingClientRect().bottom - 10;
-    if (top > 0) scrollBy({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const top = field.getBoundingClientRect().top - root.querySelector('.g-bar').getBoundingClientRect().bottom - 10;
+    if (Math.abs(top) > 1) scrollBy({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
 
   if (search.typing) {
@@ -204,6 +210,11 @@ function wireSearch(root, g) {
     input.setSelectionRange(input.value.length, input.value.length);
   }
   filter();
+  root.querySelector('[data-search]').addEventListener('click', () => {
+    field.hidden = false;
+    input.focus({ preventScroll: true }); // in the tap: iOS opens the keyboard only then
+    lift();
+  });
   input.addEventListener('focus', () => {
     search.typing = true;
     filter();
@@ -213,6 +224,10 @@ function wireSearch(root, g) {
     if (ended) return; // drawn again: goes on in the new field
     search.typing = false;
     filter();
+    // Not at once: the list moving up would take the entry away from under a tap.
+    setTimeout(() => {
+      if (!ended && !search.typing) field.hidden = !search.text;
+    }, 300);
   });
   input.addEventListener('input', () => {
     search.text = input.value.trim();
