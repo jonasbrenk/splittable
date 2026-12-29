@@ -420,7 +420,7 @@ html.sheet-dragging .sheet-screen { border-radius: 20px 20px 0 0; box-shadow: 0 
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0.72) 100%);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.72) 100%);
 }
 .g-title { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 0 4px; max-width: 72%; }
 .has-photo .g-title { max-width: none; }
@@ -1485,37 +1485,39 @@ html:not(.signed-in) #install-banner { padding-right: 12px; }
    The page itself keeps its colour, so that root colour is only seen in the bounce gap. */
 @media (max-width: 640px) { html.g-top, html.g-top body { background: var(--over-top, var(--bg)); } } /* wider: page is narrower than the screen */
 .screen.group { background: var(--bg); }
-/* The photo's top edge blurs and fades into the colour of the bounce gap (--over-top, remembered per photo in
-   group.js), so header and gap meet without a seam: a narrow band behind the status bar. The blur is a blurred twin
-   of the photo, faded out downwards (a plain filter: there from the first frame). The cover is its own stacking
-   context, so the title stays on top. */
+/* The photo's top edge fades into the colour of the bounce gap (--over-top, remembered per photo in group.js), so
+   header and gap meet without a seam. One gradient, (1 − y²)^4: flat at both ends, so no line shows where it starts
+   or ends. The cover is its own stacking context, so the title stays on top. */
 .g-head.has-photo > .g-cover { isolation: isolate; }
-.g-cover-blur {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  filter: blur(4px);
-  /* (1 − y)^5 over the whole image: strong only at the very top, then a long, ever thinner tail down to the bottom
-     edge, so it neither reaches far into the picture nor ends at a visible line */
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 1.000) 0%, rgba(0, 0, 0, 0.859) 3%, rgba(0, 0, 0, 0.734) 6%, rgba(0, 0, 0, 0.590) 10%, rgba(0, 0, 0, 0.470) 14%, rgba(0, 0, 0, 0.349) 19%, rgba(0, 0, 0, 0.237) 25%, rgba(0, 0, 0, 0.145) 32%, rgba(0, 0, 0, 0.078) 40%, rgba(0, 0, 0, 0.031) 50%, rgba(0, 0, 0, 0.008) 62%, rgba(0, 0, 0, 0.001) 75%, rgba(0, 0, 0, 0.000) 100%);
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 1.000) 0%, rgba(0, 0, 0, 0.859) 3%, rgba(0, 0, 0, 0.734) 6%, rgba(0, 0, 0, 0.590) 10%, rgba(0, 0, 0, 0.470) 14%, rgba(0, 0, 0, 0.349) 19%, rgba(0, 0, 0, 0.237) 25%, rgba(0, 0, 0, 0.145) 32%, rgba(0, 0, 0, 0.078) 40%, rgba(0, 0, 0, 0.031) 50%, rgba(0, 0, 0, 0.008) 62%, rgba(0, 0, 0, 0.001) 75%, rgba(0, 0, 0, 0.000) 100%);
-}
 .g-head.has-photo > .g-cover::before {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  height: calc(var(--safe-t) + 80px);
+  height: calc(var(--safe-t) + 130px);
   z-index: 2;
-  /* eased (many stops), so the colour fades out without a visible edge */
   background: linear-gradient(180deg,
     var(--over-top, #000) 0%,
-    color-mix(in srgb, var(--over-top, #000) 85%, transparent) 15%,
-    color-mix(in srgb, var(--over-top, #000) 62%, transparent) 32%,
-    color-mix(in srgb, var(--over-top, #000) 38%, transparent) 50%,
-    color-mix(in srgb, var(--over-top, #000) 18%, transparent) 68%,
-    color-mix(in srgb, var(--over-top, #000) 5%, transparent) 85%,
+    color-mix(in srgb, var(--over-top, #000) 99.0%, transparent) 5%,
+    color-mix(in srgb, var(--over-top, #000) 96.1%, transparent) 10%,
+    color-mix(in srgb, var(--over-top, #000) 91.3%, transparent) 15%,
+    color-mix(in srgb, var(--over-top, #000) 84.9%, transparent) 20%,
+    color-mix(in srgb, var(--over-top, #000) 77.2%, transparent) 25%,
+    color-mix(in srgb, var(--over-top, #000) 68.6%, transparent) 30%,
+    color-mix(in srgb, var(--over-top, #000) 59.3%, transparent) 35%,
+    color-mix(in srgb, var(--over-top, #000) 49.8%, transparent) 40%,
+    color-mix(in srgb, var(--over-top, #000) 40.5%, transparent) 45%,
+    color-mix(in srgb, var(--over-top, #000) 31.6%, transparent) 50%,
+    color-mix(in srgb, var(--over-top, #000) 23.7%, transparent) 55%,
+    color-mix(in srgb, var(--over-top, #000) 16.8%, transparent) 60%,
+    color-mix(in srgb, var(--over-top, #000) 11.1%, transparent) 65%,
+    color-mix(in srgb, var(--over-top, #000) 6.8%, transparent) 70%,
+    color-mix(in srgb, var(--over-top, #000) 3.7%, transparent) 75%,
+    color-mix(in srgb, var(--over-top, #000) 1.7%, transparent) 80%,
+    color-mix(in srgb, var(--over-top, #000) 0.6%, transparent) 85%,
+    color-mix(in srgb, var(--over-top, #000) 0.1%, transparent) 90%,
+    color-mix(in srgb, var(--over-top, #000) 0.0%, transparent) 95%,
     transparent 100%);
 }
 
@@ -1538,7 +1540,7 @@ html:not(.signed-in) #install-banner { padding-right: 12px; }
   }
   /* As the bar takes over, its photo blurs (scroll-driven): sharp while it matches the header, soft once it is the
      bar. Scaled a bit so the blur does not fade out at the edges. */
-  .g-bar-bg .g-head-copy.has-photo .g-cover img:not(.g-cover-blur) {
+  .g-bar-bg .g-head-copy.has-photo .g-cover img {
     animation: bar-blur linear both;
     animation-timeline: scroll(root);
     animation-range: calc(var(--head-h, 300px) - var(--bar-h) - 30px) calc(var(--head-h, 300px) - var(--bar-h) + 50px);

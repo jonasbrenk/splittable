@@ -52,7 +52,7 @@ function header(g, me) {
   const active = g.members.filter((m) => !m.archived);
   return html`
     <header class="g-head ${g.photo ? 'has-photo' : ''}" style="--g:${color[0]};--g-dark:${color[1]}">
-      <div class="g-cover" aria-hidden="true" style="${topColor(g) ? `--over-top:${topColor(g)}` : ''}">${g.photo ? html`<img src="${g.photo}" alt=""><img class="g-cover-blur" src="${g.photo}" alt="">` : html`<span class="g-emoji">${g.emoji}</span>`}</div>
+      <div class="g-cover" aria-hidden="true" style="${topColor(g) ? `--over-top:${topColor(g)}` : ''}">${g.photo ? html`<img src="${g.photo}" alt="">` : html`<span class="g-emoji">${g.emoji}</span>`}</div>
       <div class="g-title">
         <h1>${g.name}</h1>
         <a class="g-people" href="/g/${g.id}/einstellungen">
@@ -64,7 +64,7 @@ function header(g, me) {
     <nav class="g-bar ${g.photo ? 'on-photo' : ''}">
       <div class="g-bar-bg" aria-hidden="true">
         <div class="g-head g-head-copy ${g.photo ? 'has-photo' : ''}" style="--g:${color[0]};--g-dark:${color[1]}">
-          <div class="g-cover" style="${topColor(g) ? `--over-top:${topColor(g)}` : ''}">${g.photo ? html`<img src="${g.photo}" alt=""><img class="g-cover-blur" src="${g.photo}" alt="">` : html`<span class="g-emoji">${g.emoji}</span>`}</div>
+          <div class="g-cover" style="${topColor(g) ? `--over-top:${topColor(g)}` : ''}">${g.photo ? html`<img src="${g.photo}" alt="">` : html`<span class="g-emoji">${g.emoji}</span>`}</div>
         </div>
       </div>
       <a class="icon-btn glass" href="/" data-back="/" aria-label="Zurück">${icon('back')}</a>
@@ -384,7 +384,7 @@ export const groupView = {
           const avg = [0, 1, 2].map((k) => {
             let sum = 0;
             for (let i = k; i < d.length; i += 4) sum += d[i];
-            return Math.round((sum / 8) * 0.65); // under the header's 35 % dark shade at the top
+            return Math.round((sum / 8) * 0.65); // darker than the photo: the status bar's white text stays readable
           });
           setTop(`rgb(${avg.join(',')})`);
           rememberTopColor(g, `rgb(${avg.join(',')})`);
