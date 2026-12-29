@@ -155,3 +155,31 @@ export async function loadPastRates(dates, currencies) {
   }
   return true;
 }
+
+// ---- one pair over a long time (views/converter.js) ----
+
+const pairs = new Map(); // A|B|range → { points, at }, A < B: the other direction is its inverse
+
+/**
+ * The rates of a pair over a range: [[date, units of `to` per 1 `from`], …], oldest first, the last one today's.
+ * Calls `done` with them (null: not available) and returns true when that was right away, from memory.
+ */
+export function pairRates(from, to, range, done) {
+  const turned = from > to;
+  const [a, b] = turned ? [to, from] : [from, to];
+  const key = `${a}|${b}|${range}`;
+  const give = (points) => done(turned ? points.map(([d, r]) => [d, 1 / r]) : points);
+  const known = pairs.get(key);
+  if (known && Date.now() - known.at < 3_600_000) {
+    give(known.points);
+    return true;
+  }
+  api(`/rates/pair?from=${a}&to=${b}&range=${range}`).then(
+    ({ points }) => {
+      pairs.set(key, { points, at: Date.now() });
+      give(points);
+    },
+    () => (known ? give(known.points) : done(null)),
+  );
+  return false;
+}

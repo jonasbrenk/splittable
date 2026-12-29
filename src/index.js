@@ -1,7 +1,7 @@
 // Worker entry: JSON API under /api/*. Everything else is served from static assets.
 import { Accounts } from './accounts.js';
 import { Group } from './group.js';
-import { history, rates, ratesInto, fillRates, retarget } from './rates.js';
+import { history, pair, rates, ratesInto, fillRates, retarget } from './rates.js';
 import { HttpError, body, cookie, json } from './http.js';
 import { hmac, sha256 } from './crypto.js';
 import { entryMessages } from './notify.js';
@@ -141,6 +141,12 @@ async function api(request, env, ctx, path) {
   if (path === '/api/rates/history' && method === 'GET') {
     const r = await history(request, ctx);
     if (!r) throw new HttpError(400, 'Ungültig');
+    return json(r, { headers });
+  }
+  if (path === '/api/rates/pair' && method === 'GET') {
+    const r = await pair(request, ctx);
+    if (!r) throw new HttpError(400, 'Ungültig');
+    if (!r.points) throw new HttpError(503, 'Kurse gerade nicht verfügbar');
     return json(r, { headers });
   }
   if (path === '/api/me' && method === 'GET') return json({ user: s.user }, { headers });

@@ -764,3 +764,37 @@ test('worker: messages about entries changed, deleted, restored: to whom it conc
   assert.deepEqual(await run(a, del(true), del(false)), []);
   assert.deepEqual(await run(a, { type: 'payment.add', ccy: 'EUR', input: { id: 'paymsg0001', from: 'anna000001', to: 'benb000001', amount: 500, currency: 'EUR', date: '2026-12-02' } }, { type: 'expense.delete', expenseId: 'paymsg0001', deleted: true }), []);
 });
+
+test('worker: rates of a pair over a range, thinned out, always with the newest', async () => {
+  const saved = { caches: globalThis.caches, fetch: globalThis.fetch };
+  const store = new Map();
+  globalThis.caches = { default: { match: async (r) => store.get(r.url)?.clone(), put: async (r, v) => store.set(r.url, v) } };
+  const asked = [];
+  let down = false;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    if (down) throw new Error('down');
+    const from = Date.parse(new URL(url).searchParams.get('from'));
+    const n = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - from) / 86_400_000);
+    return new Response(JSON.stringify(Array.from({ length: n + 1 }, (_, i) => ({ date: new Date(from + i * 86_400_000).toISOString().slice(0, 10), base: 'EUR', quote: 'PEN', rate: 1 + i }))));
+  };
+  try {
+    const call = await worker();
+    const get = (q) => call('GET', `/api/rates/pair?${q}`);
+    assert.equal((await get('from=EUR&to=PEN&range=1w')).status, 401);
+    await call('POST', '/api/auth/register', { name: 'Anna', email: 'a@x.de', password: 'tester-passwort' });
+    assert.equal((await get('from=EUR&to=PEN&range=1w')).data.points.length, 8);
+    const { points } = (await get('from=EUR&to=PEN&range=10y')).data;
+    assert.ok(points.length > 150 && points.length <= 180);
+    assert.deepEqual(points.at(-1), [new Date().toISOString().slice(0, 10), 3653]);
+    assert.ok(points.every((p, i) => !i || p[0] > points[i - 1][0]));
+    assert.equal(asked.length, 2);
+    await get('from=EUR&to=PEN&range=10y');
+    assert.equal(asked.length, 2); // from the cache
+    for (const bad of ['from=EUR&to=EUR&range=1y', 'from=eur&to=PEN&range=1y', 'from=EUR&to=PEN&range=toString', 'from=EUR&to=PEN%26x&range=1y', '']) assert.equal((await get(bad)).status, 400, bad);
+    down = true;
+    assert.equal((await get('from=EUR&to=USD&range=1y')).status, 503);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

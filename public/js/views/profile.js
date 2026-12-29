@@ -70,6 +70,9 @@ export default {
           <li><a class="row" href="/profil/passwort">${icon('lock')}<span class="row-main row-title">Passwort</span>${icon('chevron', 'row-chevron')}</a></li>
           <li><a class="row" href="/profil/zahlungsdaten">${icon('wallet')}<span class="row-main row-title">Zahlungsdaten</span><span class="row-end sub">${[u.paypal && 'PayPal', u.iban && 'IBAN'].filter(Boolean).join(', ')}</span>${icon('chevron', 'row-chevron')}</a></li>
         </ul>
+        <ul class="list card">
+          <li><a class="row" href="/umrechner">${icon('swap')}<span class="row-main row-title">Währungsrechner</span>${icon('chevron', 'row-chevron')}</a></li>
+        </ul>
         ${pushSupported()
           ? html`<ul class="list card">
               <li>

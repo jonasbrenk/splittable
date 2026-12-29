@@ -50,3 +50,13 @@ export function unitsFor(rate) {
   while (n * rate < 1 && n < 1e8) n *= 10;
   return n;
 }
+
+/** Round steps for the axis: two to four lines within the values, at multiples of the step (so at 0 too). */
+export function ticks(lo, hi) {
+  const raw = (hi - lo) / 3;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((x) => x * p).find((x) => x >= raw * 0.999);
+  const from = Math.ceil(lo / step);
+  const to = Math.floor(hi / step);
+  return { digits: Math.max(0, -Math.floor(Math.log10(step) + 1e-9)), list: Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step) };
+}

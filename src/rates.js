@@ -86,6 +86,39 @@ export async function history(request, ctx) {
   return { tables, failed };
 }
 
+// How far back a pair can be shown, in days. The daily tables above start in 2024 and would take one request a day, so
+// this comes from Frankfurter (central banks' rates, open source, no key): a whole series in one request.
+const RANGES = { '1w': 7, '1m': 30, '6m': 182, '1y': 365, '5y': 1826, '10y': 3652 };
+const MAX_POINTS = 180;
+
+/**
+ * GET /api/rates/pair?from=EUR&to=PEN&range=1y: { points: [[date, units of `to` per 1 `from`], …] }, oldest first,
+ * evenly thinned out, always with the newest. `points` is null when the source is down; null when the request is wrong.
+ */
+export async function pair(request, ctx) {
+  const url = new URL(request.url);
+  const [from, to, range] = ['from', 'to', 'range'].map((k) => url.searchParams.get(k) ?? '');
+  if (![from, to].every((c) => /^[A-Z]{3}$/.test(c)) || from === to || !Object.hasOwn(RANGES, range)) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  const cache = caches.default;
+  const key = new Request(`${url.origin}/api/rates/pair/${from}-${to}-${range}-${today}`);
+  const hit = await cache.match(key);
+  if (hit) return hit.json();
+  const start = new Date(Date.parse(today) - RANGES[range] * 86_400_000).toISOString().slice(0, 10);
+  let rows;
+  try {
+    const r = await fetch(`https://api.frankfurter.dev/v2/rates?from=${start}&base=${from}&quotes=${to}`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return { points: null };
+    rows = (await r.json()).filter((x) => DAY.test(x?.date) && x.rate > 0);
+  } catch {
+    return { points: null };
+  }
+  const step = Math.ceil(rows.length / MAX_POINTS);
+  const points = rows.filter((_, i) => (rows.length - 1 - i) % step === 0).map((x) => [x.date, x.rate]);
+  ctx.waitUntil(cache.put(key, new Response(JSON.stringify({ points }), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=10800' } })));
+  return { points };
+}
+
 /**
  * The rates for a change of group currency, from the same tables the app gets: { rates: { date: { CUR: units of `to`
  * per 1 CUR } }, tables: { date: date of the table used, where that day's own was not out yet } } for the pairs in

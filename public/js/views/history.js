@@ -2,9 +2,10 @@
 // the real prices of today, or of the day under the finger.
 import { html } from '../ui/html.js';
 import { icon } from '../ui/icons.js';
+import { scrub } from '../ui/scrub.js';
 import { store } from '../store.js';
 import { currencyName, formatMoney } from '../core/money.js';
-import { foreignCurrencies, plan, series, unitsFor } from '../core/history.js';
+import { foreignCurrencies, plan, series, ticks, unitsFor } from '../core/history.js';
 import { loadPastRates, pastRates } from '../core/rates.js';
 import { notFound } from './group.js';
 
@@ -35,16 +36,6 @@ function data(g) {
   const all = series(pastRates(dates, wanted), currencies, g.currency, start);
   const days = [...new Set(all.flatMap((s) => s.points.map((p) => p.date)))].sort();
   return { g, start, dates, wanted, all, days };
-}
-
-/** Round steps for the axis: two to four lines within the values, one of them at 0. */
-function ticks(lo, hi) {
-  const raw = (hi - lo) / 3;
-  const p = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((x) => x * p).find((x) => x >= raw * 0.999);
-  const from = Math.ceil(lo / step);
-  const to = Math.floor(hi / step);
-  return { digits: Math.max(0, -Math.floor(Math.log10(step) + 1e-9)), list: Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step) };
 }
 
 /** Where things are in the plot. */
@@ -145,10 +136,8 @@ export default {
       if (!box) return;
       const s = scale(d);
       const last = d.days.length - 1;
-      let index = last;
-      let before = null; // the day chosen before this touch
       const show = (i) => {
-        index = Math.max(0, Math.min(last, i));
+        const index = Math.max(0, Math.min(last, i));
         const date = d.days[index];
         const now = index === last;
         picked = now ? null : date;
@@ -166,30 +155,14 @@ export default {
           dot?.setAttribute('cx', s.x(p.date));
           dot?.setAttribute('cy', s.y(p.pct));
         }
+        return index;
       };
-      const move = (e) => {
-        const r = box.querySelector('svg').getBoundingClientRect();
-        const px = ((e.clientX - r.left) / r.width) * W;
-        show(d.days.reduce((best, date, i) => (Math.abs(s.x(date) - px) < Math.abs(s.x(d.days[best]) - px) ? i : best), 0));
-      };
-      box.addEventListener('pointerdown', (e) => {
-        if (e.button || !e.isPrimary) return;
-        before = index;
-        box.setPointerCapture(e.pointerId);
-        move(e);
-      });
-      box.addEventListener('pointermove', (e) => before !== null && e.isPrimary && move(e));
-      box.addEventListener('pointerup', () => (before = null)); // the day stays
-      box.addEventListener('pointercancel', () => {
-        if (before !== null) show(before); // it became a scroll
-        before = null;
-      });
-      box.addEventListener('keydown', (e) => {
-        const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-        if (by) show(index + by);
-      });
       const i = picked ? d.days.indexOf(picked) : -1;
-      show(i < 0 ? last : i);
+      scrub(box, {
+        start: i < 0 ? last : i,
+        nearest: (px) => d.days.reduce((best, date, k) => (Math.abs(s.x(date) - px * W) < Math.abs(s.x(d.days[best]) - px * W) ? k : best), 0),
+        show,
+      });
     };
     const draw = (failed) => {
       const d = data(g);

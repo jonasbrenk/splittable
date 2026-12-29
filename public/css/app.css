@@ -811,6 +811,25 @@ a.row:active, button.row:active, .swipe-content:active { background: var(--surfa
 .list.card > .fx-row + .fx-row::before { left: 44px; }
 .fx-key { flex: none; width: 16px; height: 4px; border-radius: 2px; background: var(--c); }
 
+/* Converter */
+.conv-page { --c: var(--accent); }
+.conv-card { position: relative; margin: 14px 16px 0; }
+.conv-row { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 84px; }
+.conv-row + .conv-swap + .conv-row { border-top: 1px solid var(--sep); }
+.conv-cur { flex: none; max-width: 45%; padding: 8px 0; text-align: left; }
+.conv-cur:active { opacity: 0.6; }
+.conv-cur .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-code { display: flex; align-items: center; gap: 4px; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.conv-code .i { width: 16px; height: 16px; color: var(--text-3); transform: rotate(90deg); }
+.conv-amount { flex: 1; min-width: 0; padding: 12px 0; border: 0; outline: none; background: none; text-align: right; font-size: 28px; font-weight: 700; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; caret-color: var(--accent); }
+.conv-amount::placeholder { color: var(--text-3); }
+.conv-swap { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px; display: grid; place-items: center; border-radius: 50%; background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--sep); transition: transform 0.2s var(--ease); }
+.conv-swap:active { transform: scale(0.88); }
+.conv-swap .i { width: 18px; height: 18px; }
+.conv-chart .fx-day { display: grid; gap: 1px; margin-top: 24px; }
+.conv-wait { display: grid; place-items: center; box-sizing: border-box; aspect-ratio: 358 / 214; }
+.conv-ranges { margin: 12px 16px 24px; }
+
 /* ---------- forms ---------- */
 
 .form { display: flex; flex-direction: column; gap: 18px; padding: 8px 20px 40px; }

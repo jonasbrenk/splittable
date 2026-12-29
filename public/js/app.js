@@ -21,6 +21,7 @@ import { installBanner } from './ui/install.js'; // also catches the browser's i
 import settings from './views/settings.js';
 import newGroup from './views/new-group.js';
 import rateHistory from './views/history.js';
+import converter from './views/converter.js';
 import search from './views/search.js';
 import joinLink from './views/join-link.js';
 
@@ -30,6 +31,7 @@ route('/profil', profile);
 route('/profil/name', namePage);
 route('/profil/passwort', passwordPage);
 route('/profil/zahlungsdaten', payPage);
+route('/umrechner', converter);
 route('/aktivitaet', allActivity);
 route('/einladung/:token', join);
 route('/neu', newGroup);

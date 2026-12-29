@@ -298,7 +298,8 @@ export default {
         <ul class="list card">
           <li><a class="row" href="/g/${g.id}/statistik">${icon('chart')}<span class="row-main row-title">Statistik</span>${icon('chevron', 'row-chevron')}</a></li>
           <li><a class="row" href="/g/${g.id}/verlauf">${icon('clock')}<span class="row-main row-title">Verlauf</span>${icon('chevron', 'row-chevron')}</a></li>
-          ${foreignCurrencies(g).length ? html`<li><a class="row" href="/g/${g.id}/kurse">${icon('cash')}<span class="row-main row-title">Kurse</span>${icon('chevron', 'row-chevron')}</a></li>` : ''}
+          ${foreignCurrencies(g).length ? html`<li><a class="row" href="/g/${g.id}/kurse">${icon('cash')}<span class="row-main row-title">Kurse</span>${icon('chevron', 'row-chevron')}</a></li>
+            <li><a class="row" href="/umrechner?von=${foreignCurrencies(g)[0]}&nach=${g.currency}">${icon('swap')}<span class="row-main row-title">Währungsrechner</span>${icon('chevron', 'row-chevron')}</a></li>` : ''}
           <li><button class="row" data-export>${icon('download')}<span class="row-main row-title">Als CSV exportieren</span></button></li>
         </ul>
 
