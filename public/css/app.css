@@ -1249,9 +1249,12 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .bar-home { gap: 12px; }
 .offline-pill { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--text-2); background: var(--surface-2); }
 .offline-pill .i { flex: none; width: 15px; height: 15px; }
+/* Symbol and capitals share one middle, whatever the font's own line box is. */
+:is(.offline-pill, .pill.waiting) > span { text-box: trim-both cap alphabetic; }
+:is(.offline-pill, .pill.waiting) > .i { translate: 0 -0.6px; } /* the wifi drawing sits low in its box */
 /* In a group: next to the back button, like it; with the name in the bar only the symbol is left (--t: see group.js). */
 .g-bar .offline-pill { gap: 0; height: 32px; padding: 0 9px; background: var(--btn-bg); color: var(--btn-fg); position: relative; z-index: 1; will-change: transform; }
-.g-bar .offline-pill > span { overflow: hidden; max-width: calc((1 - var(--t, 0)) * 60px); padding-left: calc((1 - var(--t, 0)) * 5px); opacity: calc(1 - var(--t, 0)); }
+.g-bar .offline-pill > span { overflow-x: clip; max-width: calc((1 - var(--t, 0)) * 60px); padding-left: calc((1 - var(--t, 0)) * 5px); opacity: calc(1 - var(--t, 0)); }
 .g-bar:has(.offline-pill) .compact-title { padding: 0 108px; }
 /* From when the balances are, while offline (ui/offline.js) */
 .stand { margin: 0; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }

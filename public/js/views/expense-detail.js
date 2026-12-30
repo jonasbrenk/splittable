@@ -57,7 +57,7 @@ export default {
             ? html`<div class="detail-effect">${owedInline(fx.net, cur)}</div>`
             : ''}
           ${e.deleted ? html`<div class="pill warn">Gelöscht</div>` : ''}
-          ${unsynced(e.id, waiting, (cls, style = '') => html`<div class="pill waiting ${cls}" style="${style}">${icon('wifiOff')}Noch nicht synchronisiert</div>`) ?? ''}
+          ${unsynced(e.id, waiting, (cls, style = '') => html`<div class="pill waiting ${cls}" style="${style}">${icon('wifiOff')}<span>Noch nicht synchronisiert</span></div>`) ?? ''}
         </div>
 
         ${e.note || e.photo
