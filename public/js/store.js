@@ -26,6 +26,13 @@ let syncedAt = null; // when everything was last up to date with the server (kep
 const ANSWER = 8000; // ms to wait where the page shows nothing else meanwhile
 const SLOW = 4000; // ms without an answer until a sync asks whether the server can be reached at all
 
+const BACK = 2500; // ms the header says "Online" once the connection is back
+const LEAVE = 600; // ms an entry's mark takes to go once it was sent
+let backAt = 0;
+let waited = false; // something could not be sent right away
+const sentAt = new Map(); // id of an entry that had to wait → when it was sent
+let synced = () => {};
+
 const now = () => new Date().toISOString();
 
 function changed() {
@@ -87,10 +94,14 @@ function queue(gid, op) {
 }
 
 function setOnline(v) {
-  if (online !== v) {
-    online = v;
-    subs.forEach((fn) => fn());
+  if (!v && outbox.length) waited = true;
+  if (online === v) return;
+  if (online === false) {
+    backAt = Date.now();
+    setTimeout(() => subs.forEach((fn) => fn()), BACK);
   }
+  online = v;
+  subs.forEach((fn) => fn());
 }
 
 const visible = () => document.visibilityState === 'visible';
@@ -132,10 +143,16 @@ function sync() {
         await exchange();
       }
       setOnline(true);
+      if (waited && !outbox.length) {
+        waited = false;
+        if (!refused) synced();
+        refused = false;
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) await signedOut();
       else if (!(err instanceof ApiError)) {
         answered = false;
+        if (outbox.length) waited = true;
         if (visible()) setOnline(false); // in the background requests just get cut off
       }
     } finally {
@@ -150,6 +167,7 @@ function sync() {
   return syncing;
 }
 
+let refused = false; // something that waited was not taken (then nothing claims that all went well)
 let unsaved = false; // after the last sync: something the server could not take (it is sent again)
 
 // What the server refuses for good (invalid, no longer in the group, …). Anything else is kept and sent again.
@@ -160,12 +178,18 @@ const MAX_OPS = 100;
 const MAX_BYTES = 4_000_000;
 const bytes = (x) => new TextEncoder().encode(JSON.stringify(x)).length;
 
+/** The entries an op changes. */
+const entryIds = (op) => [op.input?.id, op.expenseId, ...(op.entries ?? []).map((x) => x?.input?.id)].filter(Boolean);
+
 async function flush() {
   // A group the server cannot take right now (e.g. 5xx) waits for the next sync; the other groups go on.
   const later = new Set();
   const failed = (err, gid) => {
     if (!(err instanceof ApiError) || err.status === 401) throw err; // offline or signed out: stop
-    if (FINAL.has(err.status)) return false;
+    if (FINAL.has(err.status)) {
+      refused = true;
+      return false;
+    }
     later.add(gid);
     return true;
   };
@@ -209,6 +233,8 @@ async function flush() {
       const r = await api(`/groups/${first.gid}/ops`, { method: 'POST', timeout: 120_000, body: { ops: batch.map((o) => o.op) } });
       if (server[first.gid]) noteFresh(server[first.gid], r.group);
       server[first.gid] = r.group;
+      if (r.rejected?.length) refused = true;
+      if (waited || unsaved) for (const o of batch) for (const id of entryIds(o.op)) sentAt.set(id, Date.now());
     } catch (err) {
       if (failed(err, first.gid)) continue;
     }
@@ -280,6 +306,8 @@ async function signedOut() {
   invitations = [];
   mutes = {};
   syncedAt = null;
+  waited = false;
+  sentAt.clear();
   fresh.clear();
   server = {};
   outbox = [];
@@ -359,6 +387,7 @@ export const store = {
     }
     const saved = await db.get('state').catch(() => null);
     if (saved) ({ user, server, outbox, order, mutes = {} } = saved);
+    waited = outbox.length > 0;
     if (user) syncedAt = (await db.get('synced').catch(() => null)) ?? null;
     if (!user && !loggingOut()) {
       // A session cookie may exist without local data (e.g. after reinstalling).
@@ -388,6 +417,12 @@ export const store = {
   saved: () => saving,
   user: () => user,
   online: () => online,
+  /** ms since the connection came back, for a short while; else null. */
+  backFor: () => (online && Date.now() - backAt < BACK ? Date.now() - backAt : null),
+  /** ms since an entry that had to wait was sent, while its mark goes; else null. */
+  sentFor: (id) => (Date.now() - (sentAt.get(id) ?? 0) < LEAVE ? Date.now() - sentAt.get(id) : null),
+  /** `fn` when everything that had to wait has been sent. */
+  onSynced: (fn) => (synced = fn),
   /** When the groups were last up to date with the server (ISO), or null: not known. */
   syncedAt: () => syncedAt,
   /** The server refused something for now (an error on its side); it is sent again with every sync. */
@@ -408,9 +443,7 @@ export const store = {
     if (online && !unsaved) return ids;
     for (const o of outbox) {
       if ((gid && o.gid !== gid) || o.kind !== 'op') continue;
-      if (o.op.input?.id) ids.add(o.op.input.id);
-      if (o.op.expenseId) ids.add(o.op.expenseId);
-      for (const x of o.op.entries ?? []) if (x?.input?.id) ids.add(x.input.id);
+      for (const id of entryIds(o.op)) ids.add(id);
     }
     return ids;
   },

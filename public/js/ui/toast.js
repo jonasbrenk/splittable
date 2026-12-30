@@ -5,8 +5,9 @@ import { icon } from './icons.js';
 
 let current = null;
 
-/** `error`: warning look. `icon`: what it is about (deleted: 'trash', offline: 'wifiOff'). */
-export function toast(text, { action, onAction, error = false, icon: symbol = error ? 'alert' : 'check', ms = action ? 4000 : 2200 } = {}) {
+/** `error`: warning look. `icon`: what it is about (deleted: 'trash', offline: 'wifiOff'). `polite`: not instead of one still showing. */
+export function toast(text, { action, onAction, error = false, icon: symbol = error ? 'alert' : 'check', ms = action ? 4000 : 2200, polite = false } = {}) {
+  if (polite && current) return;
   current?.dismiss();
   const node = el(html`
     <div class="toast ${error ? 'error' : ''}" role="status">

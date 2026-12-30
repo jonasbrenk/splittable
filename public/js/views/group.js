@@ -12,7 +12,7 @@ import { confirmDanger } from '../ui/confirm.js';
 import { swipeRows } from '../ui/swipe.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
-import { offlinePill, stand } from '../ui/offline.js';
+import { offlinePill, stand, unsynced } from '../ui/offline.js';
 
 
 let statsMine = false;
@@ -133,7 +133,7 @@ function expenseRow(g, e, me, waiting) {
     <li class="swipe" data-id="${e.id}">
       <button class="swipe-action" aria-label="Löschen">${icon('trash')}</button>
       <a class="swipe-content row ${fx.involved ? '' : 'dim'}" href="/g/${g.id}/a/${e.id}">
-        ${waiting ? html`<span class="unsynced">${tile}${icon('wifiOff')}</span>` : tile}
+        ${unsynced(e.id, waiting, (cls, style = '') => html`<span class="unsynced">${tile}<span class="unsynced-mark ${cls}" style="${style}">${icon('wifiOff')}</span></span>`) ?? tile}
         <span class="row-main">
           <span class="row-title">${title}</span>
           <span class="sub">${sub}${waiting ? html`<span class="vh">, noch nicht synchronisiert</span>` : ''}</span>

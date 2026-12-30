@@ -586,9 +586,9 @@ html.sheet-dragging .sheet-screen { border-radius: 20px 20px 0 0; box-shadow: 0 
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 0 12px; /* rows bring their own distance, so one can fold away */
 }
-.g-summary-list { flex-basis: 100%; margin: 2px 0 0; padding: 2px 0 0 12px; list-style: none; border-left: 2px solid var(--sep); display: grid; gap: 4px; font-size: 15px; color: var(--text-2); }
+.g-summary-list { flex-basis: 100%; margin: 14px 0 0; padding: 2px 0 0 12px; list-style: none; border-left: 2px solid var(--sep); display: grid; gap: 4px; font-size: 15px; color: var(--text-2); }
 .g-summary-list b { font-weight: 600; }
 .g-summary-line { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
 .g-summary-line:active { opacity: 0.6; }
@@ -601,7 +601,7 @@ html.sheet-dragging .sheet-screen { border-radius: 20px 20px 0 0; box-shadow: 0 
 .sub.mono { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .sheet-text.bad-text { color: var(--neg); }
 .sheet .list.card + .confirm-actions { margin-top: 16px; }
-.g-summary-more { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 8px 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 15px; font-weight: 600; }
+.g-summary-more { flex: none; margin-block: 4px; display: inline-flex; align-items: center; gap: 2px; padding: 8px 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 15px; font-weight: 600; }
 .g-summary-more:active { opacity: 0.7; }
 .g-summary-amt { font-size: 28px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.15; }
 
@@ -1257,13 +1257,24 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .stand { margin: 0; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .stand-own { white-space: nowrap; }
 .stand-own .i { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
-.g-summary > .stand { flex-basis: 100%; }
+.g-summary > .stand { flex-basis: 100%; margin-top: 12px; }
 .hero-wrap > .stand { margin: 0 20px 14px; }
 .screen > .stand { text-align: center; }
 .sheet-body .stand { margin: 0 20px 14px; }
 /* An entry not sent yet: the offline symbol at the corner of its tile, and a note on its own page */
 .unsynced { position: relative; flex: none; }
-.unsynced > .i { position: absolute; right: -5px; bottom: -5px; width: 20px; height: 20px; padding: 3.5px; border-radius: 50%; background: var(--surface); color: var(--text-2); box-shadow: 0 0 0 1px var(--sep); stroke-width: 2.4; }
+.unsynced-mark { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); color: var(--text-2); box-shadow: 0 0 0 1px var(--sep); }
+.unsynced-mark .i { width: 13px; height: 13px; stroke-width: 2.4; }
+.unsynced-mark.leaving { animation: mark-out 0.5s var(--ease) both; }
+@keyframes mark-out { to { opacity: 0; transform: scale(0.4); } }
+.pill.waiting.leaving { animation: note-out 0.5s var(--ease) both; }
+.stand.leaving { overflow: hidden; animation: stand-out 0.5s var(--ease) both; }
+@keyframes note-out { from { max-height: 40px; } to { max-height: 0; margin-top: 0; padding-block: 0; opacity: 0; } }
+@keyframes stand-out { from { max-height: 40px; } to { max-height: 0; margin-block: 0; opacity: 0; } }
+/* Back online: for a moment, then gone (store.js BACK) */
+.offline-pill.back { color: var(--pos); animation: back-online 2.5s linear both; }
+.g-bar.on-photo .offline-pill.back { color: #4cd787; }
+@keyframes back-online { 0% { opacity: 0.4; transform: scale(0.94); } 8%, 86% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(0.94); } }
 .pill.waiting { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--text-2); }
 .pill.waiting .i { width: 15px; height: 15px; }
 

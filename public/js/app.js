@@ -16,7 +16,7 @@ import activity, { allActivity } from './views/activity.js';
 import { TAB_ROOTS, updateDock } from './ui/bits.js';
 import { swipeToClose } from './ui/swipe-close.js';
 import { pullToRefresh } from './ui/pull-refresh.js';
-import { toastNavigated } from './ui/toast.js';
+import { toast, toastNavigated } from './ui/toast.js';
 import { installBanner } from './ui/install.js'; // also catches the browser's install prompt from the start
 import settings from './views/settings.js';
 import newGroup from './views/new-group.js';
@@ -99,6 +99,7 @@ store.subscribe(() => {
     if (account) claimPush(); // signed in (maybe as someone else on this device)
   }
 });
+store.onSynced(() => toast('Synchronisiert', { polite: true }));
 start();
 
 // The installed app may have no back gesture of its own: swipe from the left edge goes back (unless iOS did).

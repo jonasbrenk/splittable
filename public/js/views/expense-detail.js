@@ -6,6 +6,7 @@ import { formatMoney } from '../core/money.js';
 import { category } from '../core/categories.js';
 import { ownEffect, originalShares } from '../core/balances.js';
 import { store } from '../store.js';
+import { unsynced } from '../ui/offline.js';
 import { back } from '../router.js';
 import { toast } from '../ui/toast.js';
 import { confirmDanger } from '../ui/confirm.js';
@@ -56,7 +57,7 @@ export default {
             ? html`<div class="detail-effect">${owedInline(fx.net, cur)}</div>`
             : ''}
           ${e.deleted ? html`<div class="pill warn">Gelöscht</div>` : ''}
-          ${waiting ? html`<div class="pill waiting">${icon('wifiOff')}Noch nicht synchronisiert</div>` : ''}
+          ${unsynced(e.id, waiting, (cls, style = '') => html`<div class="pill waiting ${cls}" style="${style}">${icon('wifiOff')}Noch nicht synchronisiert</div>`) ?? ''}
         </div>
 
         ${e.note || e.photo

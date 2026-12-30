@@ -125,10 +125,18 @@ test('store: offline only when the server cannot be reached; what waits is marke
   assert.equal(store.syncedAt(), kept);
   assert.equal(store.waiting(g.id).size, 1);
   assert.equal(store.waiting().size, 1);
+  let told = 0;
+  store.onSynced(() => told++);
+  const [id] = store.waiting(g.id);
   net.online = true;
   await store.sync();
   assert.equal(store.online(), true);
   assert.equal(store.waiting(g.id).size, 0);
+  assert.equal(told, 1);
+  assert.ok(store.backFor() !== null && store.sentFor(id) !== null);
+  store.saveExpense(g.id, expense(g)); // sent right away: nothing to tell
+  await store.sent(g.id);
+  assert.equal(told, 1);
   // A dead connection: requests never answer.
   globalThis.fetch = (u, o) => new Promise((_, no) => o.signal?.addEventListener('abort', () => no(new TypeError('abort'))));
   store.sync();
