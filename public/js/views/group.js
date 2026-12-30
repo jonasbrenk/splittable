@@ -131,11 +131,11 @@ function expenseRow(g, e, me, waiting) {
   return html`
     <li class="swipe" data-id="${e.id}">
       <button class="swipe-action" aria-label="Löschen">${icon('trash')}</button>
-      <a class="swipe-content row ${fx.involved ? '' : 'dim'}" href="/g/${g.id}/a/${e.id}">
-        ${catTile(e.type === 'payment' ? null : e.category, waiting ? 'dashed' : '')}
+      <a class="swipe-content row ${fx.involved ? '' : 'dim'} ${waiting ? 'waiting' : ''}" href="/g/${g.id}/a/${e.id}">
+        ${catTile(e.type === 'payment' ? null : e.category)}
         <span class="row-main">
           <span class="row-title">${title}</span>
-          <span class="sub">${sub}${waiting ? html`<span class="vh">, vorgemerkt</span>` : ''}</span>
+          <span class="sub">${sub}${waiting ? html`<span class="vh">, noch nicht synchronisiert</span>` : ''}</span>
         </span>
         <span class="row-end">${right}</span>
       </a>

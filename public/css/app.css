@@ -1261,8 +1261,12 @@ html[data-dir='down']::view-transition-old(root) { animation-name: out-down; z-i
 .hero-wrap > .stand { margin: 0 20px 14px; }
 .screen > .stand { text-align: center; }
 .sheet-body .stand { margin: 0 20px 14px; }
-/* An entry not sent yet: only an outline, like a draft */
-.cat.dashed { background: none; border: 1.5px dashed color-mix(in srgb, var(--cc) 75%, transparent); }
+/* An entry not sent yet: framed like a draft, in the list and on its own page */
+.row.waiting { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+.row.waiting::after { content: ''; position: absolute; inset: 4px 5px; border: 1.5px dashed var(--text-3); border-radius: 13px; pointer-events: none; }
+.list.card > li:has(.waiting) + li::before { content: none; } /* the frame separates already */
+.pill.waiting { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 5px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; border: 1.5px dashed var(--text-3); background: none; color: var(--text-2); }
+.pill.waiting .i { width: 15px; height: 15px; }
 
 .profile-head { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 16px 28px; }
 .profile-head h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }

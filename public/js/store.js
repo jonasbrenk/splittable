@@ -400,7 +400,7 @@ export const store = {
     return ids;
   },
   /**
-   * Ids of entries with changes not yet at the server ("vorgemerkt"), of a group or (without `gid`) of all. Empty while
+   * Ids of entries with changes not yet at the server, of a group or (without `gid`) of all. Empty while
    * they are just being sent: only what really has to wait is marked.
    */
   waiting(gid) {
