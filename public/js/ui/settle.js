@@ -6,6 +6,7 @@ import { toast } from './toast.js';
 import { shareLink } from './share.js';
 import { busy } from './busy.js';
 import { shortName } from './bits.js';
+import { stand } from './offline.js';
 import { formatMoney } from '../core/money.js';
 import { formatIban, paypalLink } from '../core/pay.js';
 import { today } from '../core/expense.js';
@@ -46,6 +47,7 @@ function settle(g, t) {
     title: iOwe ? `${amount} an ${other}` : owedMe ? `${amount} von ${other}` : `${amount} von ${other} an ${shortName(g, t.to)}`,
     cls: 'settle',
     body: html`
+      ${stand(g.id, { alone: true, count: false })}
       ${options ? html`<ul class="list card">${rows}</ul>` : ''}
       <div class="settle-actions">
         <button class="btn primary" data-paid>Als bezahlt eintragen</button>

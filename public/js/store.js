@@ -21,8 +21,10 @@ const fresh = new Map(); // gid → ids of entries others just added (highlighte
 let syncing = null;
 let saving = Promise.resolve();
 let online = navigator.onLine;
+let syncedAt = null; // when everything was last up to date with the server (kept on the device)
 
 const ANSWER = 8000; // ms to wait where the page shows nothing else meanwhile
+const SLOW = 4000; // ms without an answer until a sync asks whether the server can be reached at all
 
 const now = () => new Date().toISOString();
 
@@ -91,6 +93,21 @@ function setOnline(v) {
   }
 }
 
+const visible = () => document.visibilityState === 'visible';
+
+/** Does the server answer at all? */
+const reachable = () => api('/me', { timeout: SLOW }).then(() => true, (err) => err instanceof ApiError);
+
+async function exchange() {
+  await flush();
+  await sendMutes();
+  const at = now();
+  await pull();
+  if (unsaved || !user) return;
+  syncedAt = at;
+  if (remember) db.set('synced', at).catch(() => {});
+}
+
 /** Sends the outbox, then pulls groups that changed elsewhere. One run at a time. */
 let again = false; // something was queued while a sync ran (maybe after its flush): one more run
 function sync() {
@@ -99,18 +116,33 @@ function sync() {
     again = true;
     return syncing;
   }
+  // A connection that is there but dead never fails, it only takes forever (a large receipt may too, hence the question).
+  let running = true;
+  let answered = true;
+  const slow = setTimeout(async () => {
+    if (online && visible() && !(await reachable()) && running && visible()) setOnline(false);
+  }, SLOW);
   syncing = (async () => {
     try {
-      await flush();
-      await sendMutes();
-      await pull();
+      try {
+        await exchange();
+      } catch (err) {
+        // One request failed (e.g. cut off while the app was in the background): not offline if the server answers.
+        if (err instanceof ApiError || !online || !(await reachable())) throw err;
+        await exchange();
+      }
       setOnline(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) await signedOut();
-      else if (!(err instanceof ApiError)) setOnline(false);
+      else if (!(err instanceof ApiError)) {
+        answered = false;
+        if (visible()) setOnline(false); // in the background requests just get cut off
+      }
     } finally {
+      running = false;
+      clearTimeout(slow);
       syncing = null;
-      const more = again && (outbox.length > 0 || Object.keys(mutes).length > 0) && online;
+      const more = again && (outbox.length > 0 || Object.keys(mutes).length > 0) && answered;
       again = false;
       if (more) sync();
     }
@@ -140,7 +172,10 @@ async function flush() {
   for (;;) {
     const first = outbox.find((o) => !later.has(o.gid));
     if (!first) {
-      unsaved = later.size > 0;
+      if (unsaved !== later.size > 0) {
+        unsaved = !unsaved;
+        subs.forEach((fn) => fn());
+      }
       return;
     }
     if (first.kind === 'create') {
@@ -171,7 +206,7 @@ async function flush() {
       batch.push(o);
     }
     try {
-      const r = await api(`/groups/${first.gid}/ops`, { method: 'POST', body: { ops: batch.map((o) => o.op) } });
+      const r = await api(`/groups/${first.gid}/ops`, { method: 'POST', timeout: 120_000, body: { ops: batch.map((o) => o.op) } });
       if (server[first.gid]) noteFresh(server[first.gid], r.group);
       server[first.gid] = r.group;
     } catch (err) {
@@ -185,12 +220,12 @@ async function flush() {
 
 async function pull() {
   pullInvitations();
-  const { groups } = await api('/groups');
+  const { groups } = await api('/groups', { timeout: 15_000 });
   let dirty = false;
   for (const { id, version } of groups) {
     if (server[id]?.version === version || outbox.some((o) => o.gid === id)) continue;
     const before = server[id];
-    server[id] = (await api(`/groups/${id}`)).group;
+    server[id] = (await api(`/groups/${id}`, { timeout: 60_000 })).group;
     if (before) noteFresh(before, server[id]);
     if (!order.includes(id)) order.unshift(id);
     dirty = true;
@@ -244,6 +279,7 @@ async function signedOut() {
   user = null;
   invitations = [];
   mutes = {};
+  syncedAt = null;
   fresh.clear();
   server = {};
   outbox = [];
@@ -323,6 +359,7 @@ export const store = {
     }
     const saved = await db.get('state').catch(() => null);
     if (saved) ({ user, server, outbox, order, mutes = {} } = saved);
+    if (user) syncedAt = (await db.get('synced').catch(() => null)) ?? null;
     if (!user && !loggingOut()) {
       // A session cookie may exist without local data (e.g. after reinstalling).
       try {
@@ -351,6 +388,8 @@ export const store = {
   saved: () => saving,
   user: () => user,
   online: () => online,
+  /** When the groups were last up to date with the server (ISO), or null: not known. */
+  syncedAt: () => syncedAt,
   /** The server refused something for now (an error on its side); it is sent again with every sync. */
   unsaved: () => unsaved,
   pending: () => outbox.length + Object.keys(mutes).length,
@@ -360,11 +399,15 @@ export const store = {
     fresh.delete(gid);
     return ids;
   },
-  /** Ids of entries with changes not yet at the server ("vorgemerkt"; their rate is set there). */
-  pendingIds(gid) {
+  /**
+   * Ids of entries with changes not yet at the server ("vorgemerkt"), of a group or (without `gid`) of all. Empty while
+   * they are just being sent: only what really has to wait is marked.
+   */
+  waiting(gid) {
     const ids = new Set();
+    if (online && !unsaved) return ids;
     for (const o of outbox) {
-      if (o.gid !== gid || o.kind !== 'op') continue;
+      if ((gid && o.gid !== gid) || o.kind !== 'op') continue;
       if (o.op.input?.id) ids.add(o.op.input.id);
       if (o.op.expenseId) ids.add(o.op.expenseId);
       for (const x of o.op.entries ?? []) if (x?.input?.id) ids.add(x.input.id);

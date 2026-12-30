@@ -99,3 +99,41 @@ test('store: signing out offline ends the session once there is a connection, ne
   assert.equal(net.session, true);
   assert.equal(store.user().name, 'Anna');
 });
+
+test('store: offline only when the server cannot be reached; what waits is marked, with the time of the last sync', async () => {
+  document.visibilityState = 'visible';
+  net.online = true;
+  await store.login('a@x.de', 'pw');
+  const g = store.groups()[0] ?? store.createGroup({ name: 'G', emoji: 'x', color: 'ocean', photo: null, currency: 'EUR', others: [] });
+  await store.sent(g.id);
+  await store.sync();
+  assert.equal(store.online(), true);
+  const at = store.syncedAt();
+  assert.ok(Date.now() - Date.parse(at) < 5000);
+  // One request cut off: asked once more, not offline.
+  const real = globalThis.fetch;
+  let cut = 1;
+  globalThis.fetch = (...a) => (cut-- > 0 ? Promise.reject(new TypeError('cut')) : real(...a));
+  await store.sync();
+  assert.equal(store.online(), true);
+  globalThis.fetch = real;
+  const kept = store.syncedAt();
+  net.online = false;
+  store.saveExpense(g.id, expense(g));
+  await store.sync();
+  assert.equal(store.online(), false);
+  assert.equal(store.syncedAt(), kept);
+  assert.equal(store.waiting(g.id).size, 1);
+  assert.equal(store.waiting().size, 1);
+  net.online = true;
+  await store.sync();
+  assert.equal(store.online(), true);
+  assert.equal(store.waiting(g.id).size, 0);
+  // A dead connection: requests never answer.
+  globalThis.fetch = (u, o) => new Promise((_, no) => o.signal?.addEventListener('abort', () => no(new TypeError('abort'))));
+  store.sync();
+  await new Promise((r) => setTimeout(r, 8500));
+  assert.equal(store.online(), false);
+  globalThis.fetch = real;
+  document.visibilityState = 'hidden';
+});

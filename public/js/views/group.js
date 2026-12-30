@@ -12,6 +12,7 @@ import { confirmDanger } from '../ui/confirm.js';
 import { swipeRows } from '../ui/swipe.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
+import { offlinePill, stand } from '../ui/offline.js';
 
 
 let statsMine = false;
@@ -68,6 +69,7 @@ function header(g, me) {
         </div>
       </div>
       <a class="icon-btn glass" href="/" data-back="/" aria-label="Zurück">${icon('back')}</a>
+      ${offlinePill()}
       <span class="compact-title" aria-hidden="true"><span>${g.name}</span></span>
       ${live(g).length >= SEARCH_FROM ? html`<a class="icon-btn glass" href="/g/${g.id}/suche" data-search aria-label="Ausgaben durchsuchen">${icon('search')}</a>` : ''}
       <a class="icon-btn glass" href="/g/${g.id}/einstellungen" aria-label="Einstellungen">${icon('more')}</a>
@@ -98,12 +100,13 @@ function summary(g, me) {
             })}
           </ul>`
         : ''}
+      ${stand(g.id)}
     </div>`;
 }
 
 /* ---------- Ausgaben ---------- */
 
-function expenseRow(g, e, me, pending = false) {
+function expenseRow(g, e, me, waiting) {
   const payer = memberName(g, e.paidBy, me);
   let title;
   let sub;
@@ -129,10 +132,10 @@ function expenseRow(g, e, me, pending = false) {
     <li class="swipe" data-id="${e.id}">
       <button class="swipe-action" aria-label="Löschen">${icon('trash')}</button>
       <a class="swipe-content row ${fx.involved ? '' : 'dim'}" href="/g/${g.id}/a/${e.id}">
-        ${catTile(e.type === 'payment' ? null : e.category)}
+        ${catTile(e.type === 'payment' ? null : e.category, waiting ? 'dashed' : '')}
         <span class="row-main">
           <span class="row-title">${title}</span>
-          <span class="sub">${sub}${pending ? html` · <span class="pending">vorgemerkt</span>` : ''}</span>
+          <span class="sub">${sub}${waiting ? html`<span class="vh">, vorgemerkt</span>` : ''}</span>
         </span>
         <span class="row-end">${right}</span>
       </a>
@@ -145,7 +148,7 @@ export function expensesList(g, me) {
   if (!list.length) {
     return html`<div class="empty">${illustration('receipt')}<p>Noch keine Ausgaben</p></div>`;
   }
-  const pending = store.pendingIds(g.id);
+  const waiting = store.waiting(g.id);
   const days = [];
   for (const e of list) {
     if (days.at(-1)?.date !== e.date) days.push({ date: e.date, items: [] });
@@ -155,7 +158,7 @@ export function expensesList(g, me) {
     (d) => html`
       <section class="day">
         <h3 class="day-head">${dayLabel(d.date)}</h3>
-        <ul class="list card">${d.items.map((e) => expenseRow(g, e, me, pending.has(e.id)))}</ul>
+        <ul class="list card">${d.items.map((e) => expenseRow(g, e, me, waiting.has(e.id)))}</ul>
       </section>`,
   )}`;
 }
@@ -170,6 +173,7 @@ function balancesContent(g, me) {
   const name = (id) => memberName(g, id, me);
 
   return html`
+    ${stand(g.id, { alone: true })}
     ${transfers.length
       ? html`
         <h3 class="section-head">Ausgleichen</h3>
@@ -407,7 +411,7 @@ export const groupView = {
       frame = requestAnimationFrame(() => {
         const barH = bar.getBoundingClientRect().bottom; // bar starts below the notch
         // The large title (name, members …) fades out over 36px before it reaches the bar's buttons.
-        const t = clamp((scrollY - (title.offsetTop - barH - 36)) / 36);
+        const t = clamp((scrollY - Math.max(0, title.offsetTop - barH - 36)) / 36); // unscrolled: always fully there
         root.style.setProperty('--t', t.toFixed(3));
         // The people chip sits lower: it fades on its own, only once it reaches the bar.
         if (people) {

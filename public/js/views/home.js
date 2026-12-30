@@ -7,6 +7,7 @@ import { formatMoney } from '../core/money.js';
 import { balances, transfers } from '../core/balances.js';
 import { norm } from '../core/search.js';
 import { store } from '../store.js';
+import { offlinePill, stand } from '../ui/offline.js';
 import { countUp } from '../ui/motion.js';
 import { illustration } from '../ui/illustrations.js';
 import { openSheet } from '../ui/sheet.js';
@@ -143,7 +144,7 @@ export default {
       <div class="screen home tab-root" data-refresh>
         <header class="bar bar-home">
           <h1 class="large-title">Gruppen</h1>
-          ${store.online() ? '' : html`<span class="offline-pill">${icon('wifiOff')}Offline</span>`}
+          ${offlinePill()}
           <button class="icon-btn filled" data-add aria-label="Gruppe erstellen oder beitreten">${icon('plus')}</button>
         </header>
         ${invitationCards()}
@@ -154,7 +155,7 @@ export default {
                 <input type="search" placeholder="Suchen" value="${query}" enterkeyhint="search" autocomplete="off" aria-label="Gruppen durchsuchen">
                 <button type="button" class="search-clear" aria-label="Suche leeren">${icon('close')}</button>
               </label>
-              <div class="hero-wrap" ${query ? 'hidden' : ''}>${groups.length > 1 ? hero(groups) : ''}</div>
+              <div class="hero-wrap" ${query ? 'hidden' : ''}>${groups.length > 1 ? hero(groups) : ''}${stand()}</div>
               <div class="group-list">${groups.map(card)}</div>
               <p class="empty small no-hits" ${groups.some(matches) ? 'hidden' : ''}>Keine Gruppe gefunden</p>`
           : store.invitations().length
