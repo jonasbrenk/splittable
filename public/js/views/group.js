@@ -128,11 +128,12 @@ function expenseRow(g, e, me, waiting) {
   else if (!fx.involved) right = html`<span class="sub">nicht beteiligt</span>`;
   else right = owed(fx.net, e.currency);
 
+  const tile = catTile(e.type === 'payment' ? null : e.category);
   return html`
     <li class="swipe" data-id="${e.id}">
       <button class="swipe-action" aria-label="Löschen">${icon('trash')}</button>
-      <a class="swipe-content row ${fx.involved ? '' : 'dim'} ${waiting ? 'waiting' : ''}" href="/g/${g.id}/a/${e.id}">
-        ${catTile(e.type === 'payment' ? null : e.category)}
+      <a class="swipe-content row ${fx.involved ? '' : 'dim'}" href="/g/${g.id}/a/${e.id}">
+        ${waiting ? html`<span class="unsynced">${tile}${icon('wifiOff')}</span>` : tile}
         <span class="row-main">
           <span class="row-title">${title}</span>
           <span class="sub">${sub}${waiting ? html`<span class="vh">, noch nicht synchronisiert</span>` : ''}</span>

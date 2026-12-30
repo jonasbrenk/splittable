@@ -17,7 +17,7 @@ export function stand(gid, { alone = false, count = true } = {}) {
   const parts = [
     alone ? 'Offline' : null,
     at ? `Stand: ${standText(at)}` : null,
-    n ? html`<span class="stand-own"><i class="dashed" aria-hidden="true"></i>${n} nicht synchronisiert</span>` : null,
+    n ? html`<span class="stand-own">${icon('wifiOff')}${n} nicht synchronisiert</span>` : null,
   ].filter(Boolean);
   return parts.length ? html`<p class="stand">${parts.map((p, i) => html`${i ? ' · ' : ''}${p}`)}</p>` : '';
 }
